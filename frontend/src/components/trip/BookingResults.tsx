@@ -131,6 +131,7 @@ export function BookingResults({ result, showFiles }: { result: BookingSet; show
   const lodgingEd = useEditor<Lodging>();
   const trainEd = useEditor<Train>();
   const actEd = useEditor<Activity>();
+  const [entryDocs, setEntryDocs] = useState<number[]>([]);
 
   const flights = result.flights ?? [];
   const trains = result.trains ?? [];
@@ -161,7 +162,8 @@ export function BookingResults({ result, showFiles }: { result: BookingSet; show
       const own = await savePassengers(type === "flights" ? "flight" : "train", id, cur.passengers);
       own.forEach((d) => linked.current.add(d));
     }
-    await link(cur?.doc ?? result.document_id, type, id);
+    // Las actividades vinculan sus entradas en el propio formulario (respetando si el usuario quitó alguna)
+    if (type !== "activities") await link(cur?.doc ?? result.document_id, type, id);
     await refresh();
   };
 
@@ -261,6 +263,7 @@ export function BookingResults({ result, showFiles }: { result: BookingSet; show
             done={done.has(`e${i}`)}
             onCreate={() => {
               current.current = { key: `e${i}`, doc: en.document_id };
+              setEntryDocs(en.document_id ? [en.document_id] : []);
               actEd.openNew({ title: en.title, category: en.category, day: en.day ?? undefined, start_time: en.start_time, address: en.address || null, notes: en.notes || null });
             }}
           />
@@ -269,7 +272,7 @@ export function BookingResults({ result, showFiles }: { result: BookingSet; show
       <FlightForm key={`brf${flightEd.key}`} open={flightEd.open} onClose={flightEd.close} item={flightEd.item} onSaved={(row) => savedAs("flights", row)} />
       <TrainForm key={`brt${trainEd.key}`} open={trainEd.open} onClose={trainEd.close} item={trainEd.item} onSaved={(row) => savedAs("trains", row)} />
       <LodgingForm key={`brl${lodgingEd.key}`} open={lodgingEd.open} onClose={lodgingEd.close} item={lodgingEd.item} onSaved={(row) => savedAs("lodgings", row)} />
-      <ActivityForm key={`bra${actEd.key}`} open={actEd.open} onClose={actEd.close} item={actEd.item} onSaved={(row) => savedAs("activities", row)} />
+      <ActivityForm key={`bra${actEd.key}`} open={actEd.open} onClose={actEd.close} item={actEd.item} onSaved={(row) => savedAs("activities", row)} documentIds={entryDocs} />
     </>
   );
 }

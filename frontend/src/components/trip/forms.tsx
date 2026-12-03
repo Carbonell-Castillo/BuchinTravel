@@ -12,13 +12,15 @@ import { bookingPlatform, parseBookingLink, platformIcon, type ParsedBooking } f
 import { isMapsLink, resolveMapsLink, type MapsPlace } from "@/lib/maps";
 import { Spinner } from "@/components/ui/Spinner";
 import { cn } from "@/lib/format";
-import type { Activity, Category, Destination, Expense, ExpenseCategory, Flight, Lodging, Note, Place, Train, TrainMode } from "@/lib/types";
+import type { Activity, Category, Destination, Expense, ExpenseCategory, Flight, Lodging, Note, Place, Train, TrainMode, TripDocument } from "@/lib/types";
+import { api } from "@/lib/api";
+import { useToast } from "@/components/ui/Toast";
 import { TRAIN_MODES } from "@/lib/trains";
 import { StationField, type StationValue } from "./StationField";
 import { Flag, IconTile } from "@/components/ui/Bits";
 import { DateField, DateRangeField, DateTimeField, TimeField } from "@/components/ui/DatePicker";
 import { ChipSelect, Field, Input, Switch, Textarea } from "@/components/ui/Field";
-import { ACCEPT, Attachments, DocIcon, useUploader } from "./Attachments";
+import { ACCEPT, Attachments, DocIcon, openDocument, useUploader } from "./Attachments";
 import { FormSheet, fieldErr } from "./FormSheet";
 import { LocationPicker, type LocationValue } from "./LocationPicker";
 import { CategoryGrid, CountryPicker, CurrencyPicker, currencySymbol, DayChips, DestinationChips, MemberChips, useTripCurrencies } from "./pickers";
@@ -640,8 +642,20 @@ const TIME_PRESETS = [
 const DURATIONS = [30, 60, 90, 120, 180, 240];
 const durLabel = (m: number) => (m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)}½ h` : `${m / 60} h`);
 
-export function ActivityForm({ open, onClose, item, onSaved }: FormProps<Activity>) {
-  const { data } = useTrip();
+export function ActivityForm({
+  open,
+  onClose,
+  item,
+  onSaved,
+  documentIds,
+}: FormProps<Activity> & {
+  /** Archivos ya subidos (p. ej. desde el asistente) que se vinculan al guardar */
+  documentIds?: number[];
+}) {
+  const { data, refresh } = useTrip();
+  const toast = useToast();
+  const [linkDocs, setLinkDocs] = useState<number[]>(() => (documentIds ?? []).filter((id) => !data.documents.find((d) => d.id === id)?.entity_type));
+  const pendingDocs = linkDocs.map((id) => data.documents.find((d) => d.id === id)).filter((d): d is TripDocument => !!d);
   const center = useFallbackCenter();
   const days = tripDays(data);
   const today = todayISO();
@@ -720,6 +734,20 @@ export function ActivityForm({ open, onClose, item, onSaved }: FormProps<Activit
       build={() => ({ ...f, ...(f.place_id ? { address: null, lat: null, lng: null } : loc), place_id: f.place_id || null, cost: num(f.cost) })}
       onSaved={async (row) => {
         const saved = row as Activity;
+        // Entradas que ya estaban subidas (asistente, "Desde boleto"): se vinculan a la actividad
+        if (pendingDocs.length && saved?.id) {
+          for (const [n, d] of pendingDocs.entries()) {
+            try {
+              await api(`files.php?id=${d.id}`, {
+                method: "PUT",
+                body: { entity_type: "activities", entity_id: saved.id, category: "entry", label: `Entrada · ${saved.title}${pendingDocs.length > 1 ? ` (${n + 1})` : ""}`.slice(0, 150) },
+              });
+            } catch {
+              /* el vínculo es opcional */
+            }
+          }
+          await refresh();
+        }
         if (tickets.length && saved?.id) {
           await upload(tickets, { category: "entry", entity_type: "activities", entity_id: saved.id, label: tickets.length === 1 ? `Entrada · ${saved.title}` : undefined });
         }
@@ -914,6 +942,18 @@ export function ActivityForm({ open, onClose, item, onSaved }: FormProps<Activit
               <Attachments entityType="activities" entityId={item.id} category="entry" />
             ) : (
               <div className="flex flex-col gap-2">
+                {pendingDocs.map((d) => (
+                  <div key={d.id} className="flex items-center gap-3 rounded-2xl bg-sky-50 px-3 py-2.5 text-sm ring-1 ring-sky-100">
+                    <DocIcon mime={d.mime} className="h-4 w-4 shrink-0 text-sky-600" />
+                    <button type="button" onClick={() => openDocument(d, toast.error)} className="min-w-0 flex-1 truncate text-left font-semibold text-sky-800 hover:underline" title="Abrir">
+                      {d.label}
+                    </button>
+                    <span className="hidden shrink-0 text-[11px] font-bold text-sky-600 sm:inline">Se adjunta al guardar</span>
+                    <button type="button" onClick={() => setLinkDocs((p) => p.filter((x) => x !== d.id))} className="text-xs font-semibold text-rose-600">
+                      Quitar
+                    </button>
+                  </div>
+                ))}
                 {tickets.map((t, i) => (
                   <div key={i} className="flex items-center gap-3 rounded-2xl bg-sand-100 px-3 py-2.5 text-sm">
                     <DocIcon mime={t.type} className="h-4 w-4 shrink-0 text-ink-400" />
@@ -928,7 +968,7 @@ export function ActivityForm({ open, onClose, item, onSaved }: FormProps<Activit
                   onClick={() => ticketInput.current?.click()}
                   className="flex items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-ink-200 px-4 py-3 text-sm font-semibold text-ink-500 transition hover:border-brand-300 hover:text-brand-600"
                 >
-                  <Paperclip className="h-4 w-4" /> {tickets.length ? "Agregar otra" : "Adjuntar entrada"}
+                  <Paperclip className="h-4 w-4" /> {tickets.length || pendingDocs.length ? "Agregar otra" : "Adjuntar entrada"}
                 </button>
                 <input
                   ref={ticketInput}

@@ -171,6 +171,7 @@ export function AssistantView() {
   const placeEd = useEditor<Place>();
   const actEd = useEditor<Activity>();
   const pendingMark = useRef<{ msg: number; idx: number; p: AiProposal } | null>(null);
+  const [reviewDocs, setReviewDocs] = useState<number[]>([]);
   const { upload, progress } = useUploader();
   const savePassengers = usePassengerSaver();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -377,6 +378,7 @@ export function AssistantView() {
     }
     if (p.kind === "activity" && (review || !p.day)) {
       pendingMark.current = { msg, idx, p };
+      setReviewDocs(p.document_ids ?? []);
       actEd.openNew({ title: p.title, category: p.category, day: p.day ?? undefined, start_time: p.start_time, end_time: p.end_time ?? null, address: p.address, notes: p.notes });
       return;
     }
@@ -425,7 +427,8 @@ export function AssistantView() {
     const id = (row as { id?: number })?.id;
     if (!id) return;
     const type: EntityType = pm.p.kind === "place" ? "places" : "activities";
-    await linkDocs(pm.p.document_ids, type, id, `Entrada · ${pm.p.title}`);
+    // En actividades el formulario ya vinculó las entradas (y el usuario pudo quitar alguna)
+    if (type === "places") await linkDocs(pm.p.document_ids, type, id, `Entrada · ${pm.p.title}`);
     if (type === "activities" && pm.p.route?.length) {
       try {
         await api(`resource.php?type=activities&id=${id}`, { method: "PUT", body: { route: serializeRoute({ from: "", steps: pm.p.route }) } });
@@ -734,7 +737,7 @@ export function AssistantView() {
       </form>
 
       <PlaceForm key={`aip${placeEd.key}`} open={placeEd.open} onClose={placeEd.close} item={placeEd.item} onSaved={onFormSaved} />
-      <ActivityForm key={`aia${actEd.key}`} open={actEd.open} onClose={actEd.close} item={actEd.item} onSaved={onFormSaved} />
+      <ActivityForm key={`aia${actEd.key}`} open={actEd.open} onClose={actEd.close} item={actEd.item} onSaved={onFormSaved} documentIds={reviewDocs} />
     </div>
   );
 }
