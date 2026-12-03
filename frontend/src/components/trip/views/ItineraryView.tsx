@@ -7,7 +7,8 @@ import { useEffect, useState } from "react";
 import { countryName } from "@/lib/countries";
 import { diffDays, fmtDate, fmtDayLong, fmtTime, fmtWeekday, todayISO } from "@/lib/dates";
 import { CATEGORIES } from "@/lib/theme";
-import { activityCoords, dayEvents, destinationOn, docsFor, eventInfo, lodgingOn, tripDays, type DayEvent } from "@/lib/trip";
+import { activityCoords, dayEvents, destinationOn, docsFor, eventInfo, lodgingOn, shortStation, tripDays, type DayEvent } from "@/lib/trip";
+import { trainMode } from "@/lib/trains";
 import { cn } from "@/lib/format";
 import type { Activity } from "@/lib/types";
 import { Badge, EmptyState, Flag, Segmented, SectionHeader } from "@/components/ui/Bits";
@@ -93,15 +94,23 @@ function EventRow({ e, onOpen }: { e: TripEvent; onOpen: () => void }) {
   const { data } = useTrip();
   const flight = "flight" in e ? e.flight : null;
   const lodging = "lodging" in e ? e.lodging : null;
-  const docs = flight ? docsFor(data, "flights", flight.id).length : 0;
+  const train = "train" in e ? e.train : null;
+  const tm = train ? trainMode(train) : null;
+  const docs = flight ? docsFor(data, "flights", flight.id).length : train ? docsFor(data, "trains", train.id).length : 0;
   const tone = flight
     ? "bg-sky-50 text-sky-900 ring-sky-100 hover:bg-sky-100/70"
+    : train
+      ? "text-ink-900 hover:brightness-[0.98]"
     : e.kind === "stay"
       ? "bg-indigo-50 text-indigo-900 ring-indigo-100 hover:bg-indigo-100/70"
       : e.kind === "check-out" ? "bg-amber-50 text-amber-900 ring-amber-100 hover:bg-amber-100/70" : "bg-blue-50 text-blue-900 ring-blue-100 hover:bg-blue-100/70";
-  const Icon = e.kind === "flight-dep" ? Plane : e.kind === "flight-arr" ? PlaneLanding : e.kind === "check-in" ? LogIn : e.kind === "stay" ? Moon : LogOut;
+  const Icon = e.kind === "train-dep" ? tm!.icon : e.kind === "train-arr" ? tm!.arrive : e.kind === "flight-dep" ? Plane : e.kind === "flight-arr" ? PlaneLanding : e.kind === "check-in" ? LogIn : e.kind === "stay" ? Moon : LogOut;
   const title =
-    e.kind === "flight-dep"
+    e.kind === "train-dep"
+      ? `${shortStation(train!.from_station)} → ${shortStation(train!.to_station)}`
+      : e.kind === "train-arr"
+        ? `Llegas a ${train!.to_station}`
+        : e.kind === "flight-dep"
       ? `Vuelo ${flight!.from_code} → ${flight!.to_code}`
       : e.kind === "flight-arr"
         ? `Llegas a ${flight!.to_city || flight!.to_code}`
@@ -109,7 +118,11 @@ function EventRow({ e, onOpen }: { e: TripEvent; onOpen: () => void }) {
           ? `Esta noche · ${lodging!.name}`
           : `${e.kind === "check-in" ? "Check-in" : "Check-out"} · ${lodging!.name}`;
   const sub =
-    e.kind === "flight-dep"
+    e.kind === "train-dep"
+      ? [train!.number || tm!.label, train!.platform ? `Andén ${train!.platform}` : null, train!.car ? `Coche ${train!.car}` : null, train!.seats ? `Asiento ${train!.seats}` : null].filter(Boolean).join(" · ")
+      : e.kind === "train-arr"
+        ? "Cómo llegar de la estación al hospedaje"
+        : e.kind === "flight-dep"
       ? [flight!.flight_number, flight!.terminal ? `Terminal ${flight!.terminal}` : null, flight!.gate ? `Puerta ${flight!.gate}` : null].filter(Boolean).join(" · ") || flight!.airline
       : e.kind === "flight-arr"
         ? "Cómo llegar del aeropuerto al hospedaje"
@@ -124,6 +137,7 @@ function EventRow({ e, onOpen }: { e: TripEvent; onOpen: () => void }) {
       whileTap={{ scale: 0.98 }}
       onClick={onOpen}
       className={cn("flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left ring-1 transition", tone)}
+      style={tm ? { background: `color-mix(in srgb, ${tm.color} 9%, white)`, ["--tw-ring-color" as string]: `color-mix(in srgb, ${tm.color} 22%, white)` } : undefined}
     >
       {flight ? (
         <span className="relative">
@@ -133,7 +147,7 @@ function EventRow({ e, onOpen }: { e: TripEvent; onOpen: () => void }) {
           </span>
         </span>
       ) : (
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white shadow-soft">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white shadow-soft" style={tm ? { color: tm.color } : undefined}>
           <Icon className="h-5 w-5" />
         </span>
       )}
@@ -141,8 +155,8 @@ function EventRow({ e, onOpen }: { e: TripEvent; onOpen: () => void }) {
         <span className="block truncate text-[15px] font-bold">{title}</span>
         {sub ? <span className="block truncate text-xs font-medium opacity-70">{sub}</span> : null}
       </span>
-      {flight && docs ? (
-        <span className="hidden shrink-0 items-center gap-1 rounded-full bg-white px-2 py-1 text-[11px] font-bold text-sky-700 shadow-soft sm:inline-flex">
+      {(flight || train) && docs ? (
+        <span className="hidden shrink-0 items-center gap-1 rounded-full bg-white px-2 py-1 text-[11px] font-bold text-sky-700 shadow-soft sm:inline-flex" style={tm ? { color: tm.color } : undefined}>
           <Ticket className="h-3.5 w-3.5" /> Boleto
         </span>
       ) : null}
@@ -228,7 +242,7 @@ function DayDetail({ day, index, onAdd, onEdit, onEvent }: { day: string; index:
             <AnimatePresence initial={false}>
               {events.map((e) => (
                 <motion.div
-                  key={e.kind === "activity" ? `a${e.activity.id}` : `${e.kind}-${"flight" in e ? e.flight.id : e.lodging.id}`}
+                  key={e.kind === "activity" ? `a${e.activity.id}` : `${e.kind}-${"flight" in e ? e.flight.id : "train" in e ? e.train.id : e.lodging.id}`}
                   layout
                   initial={{ opacity: 0, x: -10 }}
                   animate={{ opacity: 1, x: 0 }}
@@ -239,7 +253,7 @@ function DayDetail({ day, index, onAdd, onEdit, onEvent }: { day: string; index:
                   <span
                     className={cn(
                       "relative z-10 mt-4 h-3 w-3 rounded-full ring-4 ring-sand-100",
-                      e.kind === "activity" ? (e.activity.done ? "bg-emerald-500" : "bg-brand-500") : "bg-sky-500"
+                      e.kind === "activity" ? (e.activity.done ? "bg-emerald-500" : "bg-brand-500") : "train" in e ? "bg-emerald-600" : "bg-sky-500"
                     )}
                   />
                   {e.kind === "activity" ? <ActivityCard activity={e.activity} index={numbered.get(e.activity.id)} onOpen={() => onEdit(e.activity)} /> : <EventRow e={e} onOpen={() => onEvent(e)} />}

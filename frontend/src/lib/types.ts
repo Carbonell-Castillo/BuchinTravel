@@ -70,6 +70,31 @@ export interface Flight extends Row {
   notes: string | null;
 }
 
+export type TrainMode = "train" | "highspeed" | "bus" | "ferry" | "other";
+
+/** Tren, bus o ferry entre ciudades (o a un lugar) */
+export interface Train extends Row {
+  mode: TrainMode;
+  operator: string | null;
+  number: string | null;
+  from_station: string;
+  from_city: string | null;
+  from_lat: number | null;
+  from_lng: number | null;
+  to_station: string;
+  to_city: string | null;
+  to_lat: number | null;
+  to_lng: number | null;
+  depart_at: string;
+  arrive_at: string | null;
+  platform: string | null;
+  car: string | null;
+  seats: string | null;
+  seat_class: string | null;
+  booking_ref: string | null;
+  notes: string | null;
+}
+
 export interface Lodging extends Row {
   destination_id: number | null;
   name: string;
@@ -128,7 +153,7 @@ export interface Activity extends Row {
 }
 
 export type DocCategory = "flight" | "lodging" | "entry" | "transport" | "insurance" | "id" | "other";
-export type EntityType = "flights" | "lodgings" | "places" | "activities" | "destinations";
+export type EntityType = "flights" | "trains" | "lodgings" | "places" | "activities" | "destinations";
 
 export interface TripDocument {
   id: number;
@@ -200,6 +225,8 @@ export interface TripBundle {
   max_members: number;
   destinations: Destination[];
   flights: Flight[];
+  /** Puede faltar si la API aún no se actualiza */
+  trains: Train[];
   lodgings: Lodging[];
   places: Place[];
   activities: Activity[];
@@ -215,6 +242,7 @@ export interface TripBundle {
 export type ResourceType =
   | "destinations"
   | "flights"
+  | "trains"
   | "lodgings"
   | "places"
   | "activities"

@@ -9,7 +9,7 @@
  */
 declare(strict_types=1);
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 function schema_version_file(): string
 {
@@ -39,6 +39,7 @@ function maybe_migrate(PDO $pdo): void
     try {
         migrate_v2($pdo);
         migrate_v3($pdo);
+        migrate_v4($pdo);
     } catch (Throwable $e) {
         error_log('[BuchinTravel] Migración fallida: ' . $e->getMessage());
         return;
@@ -77,4 +78,39 @@ function migrate_v3(PDO $pdo): void
     if (!column_exists($pdo, 'trips', 'cover_photo')) {
         $pdo->exec('ALTER TABLE trips ADD COLUMN cover_photo VARCHAR(600) NULL AFTER cover');
     }
+}
+
+/** v4: trenes, buses y ferris entre ciudades */
+function migrate_v4(PDO $pdo): void
+{
+    $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS trains (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  trip_id INT UNSIGNED NOT NULL,
+  mode VARCHAR(20) NOT NULL DEFAULT 'train',
+  operator VARCHAR(80) NULL,
+  number VARCHAR(40) NULL,
+  from_station VARCHAR(120) NOT NULL,
+  from_city VARCHAR(120) NULL,
+  from_lat DECIMAL(10,7) NULL,
+  from_lng DECIMAL(10,7) NULL,
+  to_station VARCHAR(120) NOT NULL,
+  to_city VARCHAR(120) NULL,
+  to_lat DECIMAL(10,7) NULL,
+  to_lng DECIMAL(10,7) NULL,
+  depart_at DATETIME NOT NULL,
+  arrive_at DATETIME NULL,
+  platform VARCHAR(20) NULL,
+  car VARCHAR(20) NULL,
+  seats VARCHAR(60) NULL,
+  seat_class VARCHAR(40) NULL,
+  booking_ref VARCHAR(40) NULL,
+  notes TEXT NULL,
+  created_by INT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  KEY idx_trains_trip (trip_id, depart_at),
+  CONSTRAINT fk_trains_trip FOREIGN KEY (trip_id) REFERENCES trips(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
 }

@@ -2,20 +2,21 @@
 
 import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
-import { BedDouble, Camera, Check, ClipboardPaste, Files, type LucideIcon, Plane, Plus, Sparkles, Upload, X } from "lucide-react";
+import { BedDouble, Camera, Check, ClipboardPaste, Files, type LucideIcon, Plane, Plus, Sparkles, TrainFront, Upload, X } from "lucide-react";
 import { IconTile } from "@/components/ui/Bits";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { aiExtract, useAiStatus, type AiExtraction } from "@/lib/ai";
 import { fmtDateTime, fmtDate, fmtTime } from "@/lib/dates";
 import { CATEGORIES } from "@/lib/theme";
-import type { Activity, DocCategory, EntityType, Flight, Lodging, TripDocument } from "@/lib/types";
+import type { Activity, DocCategory, EntityType, Flight, Lodging, TripDocument, Train } from "@/lib/types";
 import { Button } from "@/components/ui/Button";
 import { Sheet } from "@/components/ui/Sheet";
 import { ACCEPT, DocIcon, useUploader } from "./Attachments";
 import { bytes, cn } from "@/lib/format";
 import { useToast } from "@/components/ui/Toast";
-import { ActivityForm, FlightForm, LodgingForm } from "./forms";
+import { ActivityForm, FlightForm, LodgingForm, TrainForm } from "./forms";
+import { TRAIN_MODES } from "@/lib/trains";
 import { useEditor } from "./useEditor";
 import { useTrip } from "./TripContext";
 
@@ -104,6 +105,7 @@ export function useAiImport() {
 
   const flightEd = useEditor<Flight>();
   const lodgingEd = useEditor<Lodging>();
+  const trainEd = useEditor<Train>();
   const actEd = useEditor<Activity>();
   const current = useRef<{ key: string; doc: number | undefined } | null>(null);
   const picking = open && !busy && !result && !error;
@@ -245,7 +247,8 @@ export function useAiImport() {
     }
   };
 
-  const total = result ? result.flights.length + result.lodgings.length + result.entries.length : 0;
+  const trainsFound = result?.trains ?? [];
+  const total = result ? result.flights.length + trainsFound.length + result.lodgings.length + result.entries.length : 0;
   const many = (result?.document_ids?.length ?? 1) > 1;
   const docName = (id?: number) => data.documents.find((d) => d.id === id)?.label;
   const unavailable = status && !status.available;
@@ -383,6 +386,22 @@ export function useAiImport() {
                   }}
                 />
               ))}
+              {trainsFound.map((t, i) => (
+                <Row
+                  key={`t${i}`}
+                  icon={TRAIN_MODES[t.mode]?.icon ?? TrainFront}
+                  color={TRAIN_MODES[t.mode]?.color ?? "#059669"}
+                  title={`${t.from_station || "?"} → ${t.to_station || "?"}${t.number ? ` · ${t.number}` : ""}`}
+                  subtitle={[t.operator, t.depart_at ? fmtDateTime(t.depart_at.replace("T", " ")) : "", t.seats ? `Asientos ${t.seats}` : "", many ? docName(t.document_id) : ""].filter(Boolean).join(" · ")}
+                  done={done.has(`t${i}`)}
+                  onCreate={() => {
+                    current.current = { key: `t${i}`, doc: t.document_id };
+                    const { document_id: _doc, ...rest } = t;
+                    void _doc;
+                    trainEd.openNew({ ...rest, notes: t.notes || null, depart_at: t.depart_at ?? undefined, arrive_at: t.arrive_at });
+                  }}
+                />
+              ))}
               {result.lodgings.map((l, i) => (
                 <Row
                   key={`l${i}`}
@@ -423,13 +442,14 @@ export function useAiImport() {
               <p className="mt-1 px-1 text-xs text-ink-400">Revisa cada dato antes de guardar. Cada archivo queda vinculado al registro que sale de él.</p>
             </div>
           ) : (
-            <p className="rounded-2xl bg-sand-100 px-4 py-5 text-center text-sm text-ink-500">No encontré vuelos, hospedajes ni entradas en {many ? "estos archivos" : "este documento"}. Quedaron guardados en Boletos.</p>
+            <p className="rounded-2xl bg-sand-100 px-4 py-5 text-center text-sm text-ink-500">No encontré vuelos, trenes, hospedajes ni entradas en {many ? "estos archivos" : "este documento"}. Quedaron guardados en Boletos.</p>
           )
         ) : (
           pickerBody
         )}
       </Sheet>
       <FlightForm key={`aif${flightEd.key}`} open={flightEd.open} onClose={flightEd.close} item={flightEd.item} onSaved={(row) => savedAs("flights", row)} />
+      <TrainForm key={`ait${trainEd.key}`} open={trainEd.open} onClose={trainEd.close} item={trainEd.item} onSaved={(row) => savedAs("trains", row)} />
       <LodgingForm key={`ail${lodgingEd.key}`} open={lodgingEd.open} onClose={lodgingEd.close} item={lodgingEd.item} onSaved={(row) => savedAs("lodgings", row)} />
       <ActivityForm key={`aia${actEd.key}`} open={actEd.open} onClose={actEd.close} item={actEd.item} onSaved={(row) => savedAs("activities", row)} />
     </>

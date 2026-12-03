@@ -9,6 +9,7 @@ export type TabKey =
   | "checklist"
   | "ruta"
   | "vuelos"
+  | "trenes"
   | "hospedaje"
   | "lugares"
   | "mapa"

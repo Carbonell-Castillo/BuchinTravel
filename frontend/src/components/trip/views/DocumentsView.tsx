@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
-import { BedDouble, CalendarDays, Download, Earth, ExternalLink, Inbox, type LucideIcon, MapPin, Pencil, Plane, Sparkles, Ticket, Trash2, Unlink, UploadCloud } from "lucide-react";
+import { BedDouble, CalendarDays, Download, Earth, ExternalLink, Inbox, type LucideIcon, MapPin, Pencil, Plane, Sparkles, Ticket, Trash2, Unlink, UploadCloud, TrainFront } from "lucide-react";
 import { useRef, useState } from "react";
 import { api, documentUrl } from "@/lib/api";
 import { countryName } from "@/lib/countries";
@@ -17,6 +17,8 @@ import { Sheet } from "@/components/ui/Sheet";
 import { useConfirm } from "@/components/ui/Confirm";
 import { useToast } from "@/components/ui/Toast";
 import { ACCEPT, DocIcon, openDocument, Thumb, useUploader } from "../Attachments";
+import { shortStation } from "@/lib/trip";
+import { trainMode } from "@/lib/trains";
 import { useTrip } from "../TripContext";
 import { AI_READABLE, useAiImport } from "../AiImport";
 
@@ -27,6 +29,7 @@ function useLinkOptions() {
   const { data } = useTrip();
   return [
     { group: "Vuelos", icon: Plane, type: "flights" as EntityType, items: data.flights.map((f) => ({ id: f.id, label: `${f.flight_number ?? ""} ${f.from_code} → ${f.to_code} · ${fmtDate(f.depart_at.slice(0, 10))}`.trim() })) },
+    { group: "Trenes y traslados", icon: TrainFront, type: "trains" as EntityType, items: (data.trains ?? []).map((t) => ({ id: t.id, label: `${t.number ?? ""} ${shortStation(t.from_station)} → ${shortStation(t.to_station)} · ${fmtDate(t.depart_at.slice(0, 10))}`.trim() })) },
     { group: "Hospedaje", icon: BedDouble, type: "lodgings" as EntityType, items: data.lodgings.map((l) => ({ id: l.id, label: l.name })) },
     { group: "Lugares", icon: MapPin, type: "places" as EntityType, items: data.places.map((p) => ({ id: p.id, label: p.name })) },
     { group: "Actividades", icon: CalendarDays, type: "activities" as EntityType, items: data.activities.map((a) => ({ id: a.id, label: `${a.title} · ${fmtDate(a.day)}` })) },
@@ -52,6 +55,10 @@ function linkLabel(data: ReturnType<typeof useTrip>["data"], d: TripDocument): {
     case "flights": {
       const f = data.flights.find((x) => x.id === d.entity_id);
       return f ? { icon: Plane, text: `${f.from_code} → ${f.to_code}` } : null;
+    }
+    case "trains": {
+      const t = (data.trains ?? []).find((x) => x.id === d.entity_id);
+      return t ? { icon: trainMode(t).icon, text: `${shortStation(t.from_station)} → ${shortStation(t.to_station)}` } : null;
     }
     case "lodgings":
       return { icon: BedDouble, text: data.lodgings.find((x) => x.id === d.entity_id)?.name ?? "" };

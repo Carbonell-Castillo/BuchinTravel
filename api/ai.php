@@ -278,6 +278,19 @@ if ($action === 'extract') {
         'notes' => ['type' => 'string', 'description' => 'Pasajeros, clase, escalas u otros datos útiles'],
         'file' => ['type' => 'integer', 'description' => 'Número del archivo de donde sale (1 si solo hay uno)'],
     ]);
+    $train = $obj([
+        'mode' => ['type' => 'string', 'enum' => ['train', 'highspeed', 'bus', 'ferry', 'other'], 'description' => 'highspeed para trenes bala/alta velocidad (Shinkansen, AVE, KTX, TGV…)'],
+        'operator' => ['type' => 'string', 'description' => 'Compañía: JR East, Renfe, Korail…'],
+        'number' => ['type' => 'string', 'description' => 'Nombre o número del tren/bus: Nozomi 225, AVE 03061…'],
+        'from_station' => $str, 'from_city' => $str, 'to_station' => $str, 'to_city' => $str,
+        'depart_at' => ['type' => 'string', 'description' => 'YYYY-MM-DDTHH:MM hora local de salida'],
+        'arrive_at' => ['type' => 'string', 'description' => 'YYYY-MM-DDTHH:MM hora local de llegada o vacío'],
+        'platform' => ['type' => 'string', 'description' => 'Andén/vía o vacío'],
+        'car' => ['type' => 'string', 'description' => 'Coche/vagón o vacío'],
+        'seats' => $str, 'seat_class' => ['type' => 'string', 'description' => 'Clase: Turista, Green Car, Primera…'],
+        'booking_ref' => $str, 'notes' => $str,
+        'file' => ['type' => 'integer', 'description' => 'Número del archivo de donde sale (1 si solo hay uno)'],
+    ]);
     $lodging = $obj([
         'name' => $str, 'address' => $str,
         'check_in' => ['type' => 'string', 'description' => 'YYYY-MM-DDTHH:MM o vacío'],
@@ -305,8 +318,8 @@ if ($action === 'extract') {
             'content' => [
                 ...$blocks,
                 ['type' => 'text', 'text' => ($multi
-                    ? 'Estos ' . count($docs) . ' archivos (capturas, PDFs o fotos) son parte del mismo viaje. Extrae los datos de TODOS los vuelos (cada tramo por separado), hospedajes y entradas o boletos a lugares/eventos que contengan. Si el mismo vuelo, hospedaje o entrada aparece en varios archivos, inclúyelo UNA sola vez combinando los datos, y en file pon el archivo con más información. En summary describe en una frase en español qué contienen los archivos.'
-                    : 'Este archivo es parte de un viaje. Extrae los datos de TODOS los vuelos (cada tramo por separado), hospedajes y entradas o boletos a lugares/eventos que contenga. En summary describe en una frase en español qué es el documento.')
+                    ? 'Estos ' . count($docs) . ' archivos (capturas, PDFs o fotos) son parte del mismo viaje. Extrae los datos de TODOS los vuelos (cada tramo por separado), trenes/buses/ferris (cada tramo por separado), hospedajes y entradas o boletos a lugares/eventos que contengan. Si el mismo vuelo, tren, hospedaje o entrada aparece en varios archivos, inclúyelo UNA sola vez combinando los datos, y en file pon el archivo con más información. En summary describe en una frase en español qué contienen los archivos.'
+                    : 'Este archivo es parte de un viaje. Extrae los datos de TODOS los vuelos (cada tramo por separado), trenes/buses/ferris (cada tramo por separado), hospedajes y entradas o boletos a lugares/eventos que contenga. En summary describe en una frase en español qué es el documento.')
                     . ' Usa la hora local tal como aparece. Deja en cadena vacía lo que no aparezca; no inventes datos.'],
             ],
         ]],
@@ -317,6 +330,7 @@ if ($action === 'extract') {
                 'schema' => $obj([
                     'summary' => $str,
                     'flights' => ['type' => 'array', 'items' => $flight],
+                    'trains' => ['type' => 'array', 'items' => $train],
                     'lodgings' => ['type' => 'array', 'items' => $lodging],
                     'entries' => ['type' => 'array', 'items' => $entry],
                 ]),
@@ -342,6 +356,16 @@ if ($action === 'extract') {
             'booking_ref' => strtoupper($clean($f['booking_ref'])), 'baggage' => $clean($f['baggage']), 'notes' => $clean($f['notes']),
             'document_id' => $src($f['file'] ?? 1),
         ], (array) ($out['flights'] ?? [])), static fn ($f) => $f['from_code'] !== '' || $f['to_code'] !== '')),
+        'trains' => array_values(array_filter(array_map(static fn ($t) => [
+            'mode' => in_array($t['mode'] ?? '', ['train', 'highspeed', 'bus', 'ferry', 'other'], true) ? $t['mode'] : 'train',
+            'operator' => $clean($t['operator']), 'number' => $clean($t['number']),
+            'from_station' => $clean($t['from_station']), 'from_city' => $clean($t['from_city']),
+            'to_station' => $clean($t['to_station']), 'to_city' => $clean($t['to_city']),
+            'depart_at' => $dt($t['depart_at']), 'arrive_at' => $dt($t['arrive_at']),
+            'platform' => $clean($t['platform']), 'car' => $clean($t['car']), 'seats' => $clean($t['seats']),
+            'seat_class' => $clean($t['seat_class']), 'booking_ref' => strtoupper($clean($t['booking_ref'])), 'notes' => $clean($t['notes']),
+            'document_id' => $src($t['file'] ?? 1),
+        ], (array) ($out['trains'] ?? [])), static fn ($t) => $t['from_station'] !== '' || $t['to_station'] !== '')),
         'lodgings' => array_values(array_filter(array_map(static fn ($l) => [
             'name' => $clean($l['name']), 'address' => $clean($l['address']),
             'check_in' => $dt($l['check_in']), 'check_out' => $dt($l['check_out']),

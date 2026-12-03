@@ -58,6 +58,41 @@ return [
             trim(($r['flight_number'] ?? '') . ' ' . $r['from_code'] . ' → ' . $r['to_code']),
     ],
 
+    'trains' => [
+        'table'  => 'trains',
+        'noun'   => 'el tren',
+        'order'  => 'depart_at, id',
+        'floats' => ['from_lat', 'from_lng', 'to_lat', 'to_lng'],
+        'fields' => [
+            'mode'         => ['type' => 'enum', 'values' => ['train', 'highspeed', 'bus', 'ferry', 'other'], 'default' => 'train'],
+            'operator'     => ['type' => 'string', 'max' => 80],
+            'number'       => ['type' => 'string', 'max' => 40],
+            'from_station' => ['type' => 'string', 'max' => 120, 'required' => true, 'label' => 'estación de salida'],
+            'from_city'    => ['type' => 'string', 'max' => 120],
+            'from_lat'     => ['type' => 'lat'],
+            'from_lng'     => ['type' => 'lng'],
+            'to_station'   => ['type' => 'string', 'max' => 120, 'required' => true, 'label' => 'estación de llegada'],
+            'to_city'      => ['type' => 'string', 'max' => 120],
+            'to_lat'       => ['type' => 'lat'],
+            'to_lng'       => ['type' => 'lng'],
+            'depart_at'    => ['type' => 'datetime', 'required' => true, 'label' => 'salida'],
+            'arrive_at'    => ['type' => 'datetime'],
+            'platform'     => ['type' => 'string', 'max' => 20],
+            'car'          => ['type' => 'string', 'max' => 20],
+            'seats'        => ['type' => 'string', 'max' => 60],
+            'seat_class'   => ['type' => 'string', 'max' => 40],
+            'booking_ref'  => ['type' => 'string', 'max' => 40, 'upper' => true],
+            'notes'        => ['type' => 'text'],
+        ],
+        'validate' => static function (array $r): void {
+            if (!empty($r['depart_at']) && !empty($r['arrive_at']) && $r['arrive_at'] < $r['depart_at']) {
+                fail('La llegada no puede ser antes de la salida', 422, ['field' => 'arrive_at']);
+            }
+        },
+        'describe' => static fn (array $r): string =>
+            trim(($r['number'] ?? '') . ' ' . $r['from_station'] . ' → ' . $r['to_station']),
+    ],
+
     'lodgings' => [
         'table'  => 'lodgings',
         'noun'   => 'el hospedaje',

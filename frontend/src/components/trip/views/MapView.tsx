@@ -1,10 +1,11 @@
 "use client";
 
-import { BedDouble, CalendarDays, CircleCheck, Earth, LocateFixed, type LucideIcon, MapPin, X } from "lucide-react";
+import { BedDouble, CalendarDays, CircleCheck, Earth, LocateFixed, type LucideIcon, MapPin, TrainFront, X } from "lucide-react";
 import { motion } from "motion/react";
 import { useMemo, useState } from "react";
 import { countryName } from "@/lib/countries";
-import { fmtDate, fmtTime, fmtWeekday, todayISO } from "@/lib/dates";
+import { datePart, fmtDate, fmtTime, fmtWeekday, todayISO } from "@/lib/dates";
+import { trainMode } from "@/lib/trains";
 import { CATEGORIES } from "@/lib/theme";
 import { activitiesOn, activityCoords, destinationOn, lodgingOn, tripDays } from "@/lib/trip";
 import { cn } from "@/lib/format";
@@ -14,12 +15,12 @@ import { TripMap, type MapMarker } from "@/components/map";
 import { useGeo } from "../Geo";
 import { useTrip } from "../TripContext";
 
-type Layer = "places" | "lodgings" | "activities";
+type Layer = "places" | "lodgings" | "activities" | "trains";
 
 export function MapView() {
   const { data, param, go } = useTrip();
   const days = tripDays(data);
-  const [layers, setLayers] = useState<Record<Layer, boolean>>({ places: true, lodgings: true, activities: true });
+  const [layers, setLayers] = useState<Record<Layer, boolean>>({ places: true, lodgings: true, activities: true, trains: true });
   const [dest, setDest] = useState("all");
   const [day, setDay] = useState(param("day") ?? "all");
   const [focus, setFocus] = useState<string | null>(param("focus"));
@@ -42,6 +43,13 @@ export function MapView() {
         out.push({ id: `a${a.id}`, lat: c.lat, lng: c.lng, icon: cat.icon, color: cat.color, title: a.title, subtitle: a.start_time ? fmtTime(a.start_time) : undefined, kindLabel: `Paso ${++i}`, num: i });
         route.push([c.lat, c.lng]);
       }
+      // Estaciones de los trenes de ese día
+      for (const t of data.trains ?? []) {
+        if (datePart(t.depart_at) !== day && datePart(t.arrive_at) !== day) continue;
+        const m = trainMode(t);
+        if (datePart(t.depart_at) === day && t.from_lat != null && t.from_lng != null) out.push({ id: `ts${t.id}`, lat: t.from_lat, lng: t.from_lng, icon: m.icon, color: m.color, title: t.from_station, subtitle: `Sale ${fmtTime(t.depart_at)}${t.platform ? ` · andén ${t.platform}` : ""}`, kindLabel: m.label });
+        if (datePart(t.arrive_at ?? t.depart_at) === day && t.to_lat != null && t.to_lng != null) out.push({ id: `te${t.id}`, lat: t.to_lat, lng: t.to_lng, icon: m.icon, color: m.color, title: t.to_station, subtitle: t.arrive_at ? `Llega ${fmtTime(t.arrive_at)}` : undefined, kindLabel: m.label });
+      }
       const l = lodgingOn(data, day);
       if (l?.lat != null && l.lng != null) out.push({ id: `l${l.id}`, lat: l.lat, lng: l.lng, icon: BedDouble, color: "#1e40af", title: l.name, subtitle: l.address ?? undefined, kindLabel: "Hospedaje" });
       return { markers: out, route };
@@ -57,6 +65,13 @@ export function MapView() {
       for (const l of data.lodgings) {
         if (l.lat == null || l.lng == null || !inDest(l.destination_id)) continue;
         out.push({ id: `l${l.id}`, lat: l.lat, lng: l.lng, icon: BedDouble, color: "#1e40af", title: l.name, subtitle: l.address ?? undefined, kindLabel: "Hospedaje" });
+      }
+    if (layers.trains)
+      for (const t of data.trains ?? []) {
+        const m = trainMode(t);
+        const when = fmtDate(t.depart_at.slice(0, 10), { weekday: "short", day: "numeric", month: "short" });
+        if (t.from_lat != null && t.from_lng != null) out.push({ id: `ts${t.id}`, lat: t.from_lat, lng: t.from_lng, icon: m.icon, color: m.color, title: t.from_station, subtitle: `${when} · sale ${fmtTime(t.depart_at)} hacia ${t.to_station}`, kindLabel: m.label });
+        if (t.to_lat != null && t.to_lng != null) out.push({ id: `te${t.id}`, lat: t.to_lat, lng: t.to_lng, icon: m.icon, color: m.color, title: t.to_station, subtitle: `${when} · llegada desde ${t.from_station}`, kindLabel: m.label });
       }
     if (layers.activities)
       for (const a of data.activities) {
@@ -180,6 +195,7 @@ export function MapView() {
             {layerBtn("places", MapPin, "Lugares")}
             {layerBtn("lodgings", BedDouble, "Hospedaje")}
             {layerBtn("activities", CalendarDays, "Actividades")}
+            {(data.trains ?? []).some((t) => t.from_lat != null || t.to_lat != null) ? layerBtn("trains", TrainFront, "Estaciones") : null}
             {day !== "all" ? (
               <button onClick={() => setDay("all")} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3.5 py-2 text-xs font-bold text-white shadow-soft">
                 Ruta del día <X className="h-3.5 w-3.5" />

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, BedDouble, CalendarDays, Globe2, History, ListChecks, type LucideIcon, Luggage, Map as MapIcon, MapPin, MoreHorizontal, Plane, Settings, Sparkles, StickyNote, Sun, Ticket, Wallet } from "lucide-react";
+import { ArrowLeft, BedDouble, CalendarDays, Globe2, History, ListChecks, type LucideIcon, Luggage, Map as MapIcon, MapPin, MoreHorizontal, Plane, Settings, Sparkles, StickyNote, Sun, Ticket, Wallet, TrainFront } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -25,6 +25,7 @@ import { TodayView } from "./views/TodayView";
 import { ItineraryView } from "./views/ItineraryView";
 import { RouteView } from "./views/RouteView";
 import { FlightsView } from "./views/FlightsView";
+import { TrainsView } from "./views/TrainsView";
 import { LodgingView } from "./views/LodgingView";
 import { PlacesView } from "./views/PlacesView";
 import { MapView } from "./views/MapView";
@@ -46,6 +47,7 @@ const TABS: { key: TabKey; label: string; icon: LucideIcon; group: number }[] = 
   { key: "asistente", label: "Asistente IA", icon: Sparkles, group: 0 },
   { key: "ruta", label: "Países y ruta", icon: Globe2, group: 1 },
   { key: "vuelos", label: "Vuelos", icon: Plane, group: 1 },
+  { key: "trenes", label: "Trenes y traslados", icon: TrainFront, group: 1 },
   { key: "hospedaje", label: "Hospedaje", icon: BedDouble, group: 1 },
   { key: "lugares", label: "Lugares y comida", icon: MapPin, group: 1 },
   { key: "boletos", label: "Boletos y docs", icon: Ticket, group: 1 },
@@ -62,6 +64,7 @@ const VIEWS: Record<TabKey, React.ComponentType> = {
   checklist: ChecklistView,
   ruta: RouteView,
   vuelos: FlightsView,
+  trenes: TrainsView,
   hospedaje: LodgingView,
   lugares: PlacesView,
   mapa: MapView,
@@ -75,6 +78,7 @@ const VIEWS: Record<TabKey, React.ComponentType> = {
 
 const COUNT_KEYS: Partial<Record<TabKey, keyof TripBundle>> = {
   vuelos: "flights",
+  trenes: "trains",
   hospedaje: "lodgings",
   lugares: "places",
   boletos: "documents",
@@ -99,7 +103,8 @@ function TripInner() {
     try {
       const b = await api<TripBundle>(`trips.php?id=${tripId}`);
       loaded.current = true;
-      setData(b);
+      // trains puede faltar si el servidor aún no tiene la versión con trenes
+      setData({ ...b, trains: b.trains ?? [] });
     } catch (e) {
       const a = e as ApiError;
       // Sin acceso: pantalla de error. Fallo de red con datos ya cargados: se conservan.

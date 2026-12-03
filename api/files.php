@@ -12,8 +12,8 @@ declare(strict_types=1);
 require __DIR__ . '/lib/bootstrap.php';
 
 const DOC_CATEGORIES = ['flight', 'lodging', 'entry', 'transport', 'insurance', 'id', 'other'];
-const ENTITY_TYPES = ['flights', 'lodgings', 'places', 'activities', 'destinations'];
-const ENTITY_TABLES = ['flights' => 'flights', 'lodgings' => 'lodgings', 'places' => 'places', 'activities' => 'activities', 'destinations' => 'destinations'];
+const ENTITY_TYPES = ['flights', 'trains', 'lodgings', 'places', 'activities', 'destinations'];
+const ENTITY_TABLES = ['flights' => 'flights', 'trains' => 'trains', 'lodgings' => 'lodgings', 'places' => 'places', 'activities' => 'activities', 'destinations' => 'destinations'];
 const ALLOWED_MIME = [
     'application/pdf' => 'pdf',
     'image/jpeg'      => 'jpg',

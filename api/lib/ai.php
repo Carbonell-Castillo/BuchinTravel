@@ -256,6 +256,24 @@ function ai_trip_context(int $tripId): string
         );
     }
 
+    $L[] = "\nTRENES, BUSES Y FERRIS (hora local):";
+    foreach (q_all('SELECT * FROM trains WHERE trip_id = ? ORDER BY depart_at', [$tripId]) as $t) {
+        $L[] = sprintf(
+            '- [%s] %s %s · %s%s → %s%s · sale %s · llega %s%s%s',
+            $t['mode'],
+            $t['operator'] ?? '',
+            $t['number'] ?? '',
+            $t['from_station'],
+            $t['from_city'] ? " ({$t['from_city']})" : '',
+            $t['to_station'],
+            $t['to_city'] ? " ({$t['to_city']})" : '',
+            substr($t['depart_at'], 0, 16),
+            $t['arrive_at'] ? substr($t['arrive_at'], 0, 16) : '?',
+            $t['seats'] ? " · asientos {$t['seats']}" : '',
+            $t['notes'] ? " · {$t['notes']}" : ''
+        );
+    }
+
     $L[] = "\nHOSPEDAJE:";
     foreach (q_all('SELECT * FROM lodgings WHERE trip_id = ? ORDER BY check_in', [$tripId]) as $l) {
         $L[] = "- {$l['name']} · check-in " . substr((string) $l['check_in'], 0, 16) . ' · check-out ' . substr((string) $l['check_out'], 0, 16)

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { todayISO } from "./dates";
-import type { Category } from "./types";
+import type { Category, TrainMode } from "./types";
 
 export interface AiStatus {
   model: string;
@@ -51,6 +51,24 @@ export interface AiExtraction {
     seats: string;
     booking_ref: string;
     baggage: string;
+    notes: string;
+    document_id?: number;
+  }[];
+  trains?: {
+    mode: TrainMode;
+    operator: string;
+    number: string;
+    from_station: string;
+    from_city: string;
+    to_station: string;
+    to_city: string;
+    depart_at: string | null;
+    arrive_at: string | null;
+    platform: string;
+    car: string;
+    seats: string;
+    seat_class: string;
+    booking_ref: string;
     notes: string;
     document_id?: number;
   }[];

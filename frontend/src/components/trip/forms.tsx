@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { AlertTriangle, ArrowLeftRight, BedDouble, ChevronDown, CircleCheck, ClipboardPaste, Clock, ExternalLink, Link2, Coffee, Lightbulb, MapPin, Moon, Paperclip, Pin, Star, Sun, Sunrise, Ticket, UtensilsCrossed, X } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { countryName, COUNTRY_CURRENCY } from "@/lib/countries";
-import { fmtDate, fmtTime, nights, timePart, todayISO, toInputDateTime } from "@/lib/dates";
+import { addDays, fmtDate, fmtTime, nights, timePart, todayISO, toInputDateTime } from "@/lib/dates";
 import { addMinutes, guessCategory, minutesBetween, overlaps } from "@/lib/guess";
 import { CATEGORIES, DEST_COLORS, EXPENSE_CATEGORIES, NOTE_COLORS } from "@/lib/theme";
 import { activitiesOn, destinationOn, tripDays } from "@/lib/trip";
@@ -12,7 +12,9 @@ import { bookingPlatform, parseBookingLink, platformIcon, type ParsedBooking } f
 import { isMapsLink, resolveMapsLink, type MapsPlace } from "@/lib/maps";
 import { Spinner } from "@/components/ui/Spinner";
 import { cn } from "@/lib/format";
-import type { Activity, Category, Destination, Expense, ExpenseCategory, Flight, Lodging, Note, Place } from "@/lib/types";
+import type { Activity, Category, Destination, Expense, ExpenseCategory, Flight, Lodging, Note, Place, Train, TrainMode } from "@/lib/types";
+import { TRAIN_MODES } from "@/lib/trains";
+import { StationField, type StationValue } from "./StationField";
 import { Flag, IconTile } from "@/components/ui/Bits";
 import { DateField, DateRangeField, DateTimeField, TimeField } from "@/components/ui/DatePicker";
 import { ChipSelect, Field, Input, Switch, Textarea } from "@/components/ui/Field";
@@ -238,6 +240,117 @@ export function FlightForm({ open, onClose, item, onSaved }: FormProps<Flight>) 
 }
 
 /* ----------------------------- Hospedaje ----------------------------- */
+
+/* ------------------------------- Tren / bus / ferry ------------------------------- */
+
+export function TrainForm({ open, onClose, item, onSaved }: FormProps<Train>) {
+  const { data } = useTrip();
+  const [f, setF] = useState({
+    mode: (item?.mode ?? "train") as TrainMode,
+    operator: item?.operator ?? "",
+    number: item?.number ?? "",
+    depart_at: toInputDateTime(item?.depart_at),
+    arrive_at: toInputDateTime(item?.arrive_at),
+    platform: item?.platform ?? "",
+    car: item?.car ?? "",
+    seats: item?.seats ?? "",
+    seat_class: item?.seat_class ?? "",
+    booking_ref: item?.booking_ref ?? "",
+    notes: item?.notes ?? "",
+  });
+  const [from, setFrom] = useState<StationValue>({ station: item?.from_station ?? "", city: item?.from_city ?? "", lat: item?.from_lat ?? null, lng: item?.from_lng ?? null });
+  const [to, setTo] = useState<StationValue>({ station: item?.to_station ?? "", city: item?.to_city ?? "", lat: item?.to_lat ?? null, lng: item?.to_lng ?? null });
+  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((p) => ({ ...p, [k]: v }));
+  const mode = TRAIN_MODES[f.mode];
+  const day = f.depart_at ? f.depart_at.slice(0, 10) : null;
+  // Sugerencias de estaciones dentro de los países del viaje
+  const countries = Array.from(new Set(data.destinations.map((d) => d.country_code)));
+  // Sugerencia: de la ciudad de hoy a la de mañana según los destinos
+  const destFrom = day ? destinationOn(data, addDays(day, -1)) ?? destinationOn(data, day) : undefined;
+  const destTo = day ? destinationOn(data, day) : undefined;
+  const swap = () => {
+    setFrom(to);
+    setTo(from);
+  };
+  return (
+    <FormSheet
+      onSaved={onSaved}
+      open={open}
+      onClose={onClose}
+      type="trains"
+      id={item?.id}
+      title={item?.id ? `Editar ${mode.label.toLowerCase()}` : "Agregar tren o traslado"}
+      subtitle="Usa la hora local que aparece en tu boleto."
+      what={`el ${mode.label.toLowerCase()} ${f.number || `${from.station} → ${to.station}`}`}
+      build={() => ({
+        ...f,
+        from_station: from.station,
+        from_city: from.city,
+        from_lat: from.lat,
+        from_lng: from.lng,
+        to_station: to.station,
+        to_city: to.city,
+        to_lat: to.lat,
+        to_lng: to.lng,
+      })}
+    >
+      {(err) => (
+        <>
+          <ChipSelect
+            value={f.mode}
+            onChange={(v) => set("mode", v)}
+            options={(Object.keys(TRAIN_MODES) as TrainMode[]).map((k) => ({ value: k, label: TRAIN_MODES[k].label, icon: TRAIN_MODES[k].icon }))}
+          />
+          <div className="relative grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 rounded-3xl p-4 ring-1 ring-ink-100" style={{ background: `linear-gradient(135deg, #f6f3ee, color-mix(in srgb, ${mode.color} 10%, white))` }}>
+            <StationField label="Desde" value={from} onChange={setFrom} placeholder={f.mode === "ferry" ? "Puerto" : "Estación"} countryCodes={countries} />
+            <button type="button" onClick={swap} className="mt-6 grid h-10 w-10 place-items-center rounded-full bg-white text-brand-500 shadow-soft transition hover:rotate-180" aria-label="Invertir origen y destino">
+              <ArrowLeftRight className="h-4.5 w-4.5" />
+            </button>
+            <StationField label="Hacia" value={to} onChange={setTo} placeholder={f.mode === "ferry" ? "Puerto" : "Estación"} countryCodes={countries} align="right" />
+          </div>
+          {fieldErr(err, "from_station") || fieldErr(err, "to_station") ? <p className="-mt-2 px-1 text-sm text-rose-600">{fieldErr(err, "from_station") || fieldErr(err, "to_station")}</p> : null}
+          {!from.city && !to.city && destFrom && destTo && destFrom.id !== destTo.id ? (
+            <button
+              type="button"
+              onClick={() => {
+                setFrom((v) => ({ ...v, city: destFrom.city || countryName(destFrom.country_code) }));
+                setTo((v) => ({ ...v, city: destTo.city || countryName(destTo.country_code) }));
+              }}
+              className="-mt-1 inline-flex items-center gap-1.5 self-start rounded-full bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-700 hover:bg-brand-100"
+            >
+              <Lightbulb className="h-3.5 w-3.5" /> Ese día van de {destFrom.city || countryName(destFrom.country_code)} a {destTo.city || countryName(destTo.country_code)}
+            </button>
+          ) : null}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <DateTimeField label="Salida (hora local)" value={f.depart_at} onChange={(v) => set("depart_at", v)} defaultTime="09:00" error={fieldErr(err, "depart_at")} />
+            <DateTimeField label="Llegada (hora local)" value={f.arrive_at} onChange={(v) => set("arrive_at", v)} min={day ?? data.trip.start_date} defaultTime="12:00" clearable error={fieldErr(err, "arrive_at")} />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Input label="Compañía" value={f.operator} onChange={(e) => set("operator", e.target.value)} placeholder={f.mode === "bus" ? "ALSA, ADO…" : f.mode === "ferry" ? "Naviera" : "JR, Renfe, Korail…"} />
+            <Input label={f.mode === "bus" ? "No. de bus" : f.mode === "ferry" ? "Barco" : "Tren"} value={f.number} onChange={(e) => set("number", e.target.value)} placeholder={f.mode === "highspeed" ? "Nozomi 225" : "Número o nombre"} />
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <Input label={f.mode === "bus" ? "Andén" : f.mode === "ferry" ? "Muelle" : "Andén / vía"} value={f.platform} onChange={(e) => set("platform", e.target.value)} placeholder="14" />
+            <Input label={f.mode === "ferry" ? "Cubierta" : "Coche"} value={f.car} onChange={(e) => set("car", e.target.value)} placeholder="7" />
+            <Input label="Asientos" value={f.seats} onChange={(e) => set("seats", e.target.value)} placeholder="12A, 12B" />
+          </div>
+          <More title="Clase, reservación y notas" defaultOpen={!!(f.seat_class || f.booking_ref || f.notes)}>
+            <div className="grid grid-cols-2 gap-3">
+              <Input label="Clase" value={f.seat_class} onChange={(e) => set("seat_class", e.target.value)} placeholder="Turista, Green Car…" />
+              <Input label="Reservación" value={f.booking_ref} onChange={(e) => set("booking_ref", e.target.value.toUpperCase())} placeholder="ABC123" />
+            </div>
+            <Textarea label="Notas" value={f.notes} onChange={(e) => set("notes", e.target.value)} placeholder="JR Pass, asiento reservado, cambiar en Nagoya…" rows={2} />
+          </More>
+          {!item?.id ? (
+            <p className="flex items-start gap-1.5 px-1 text-xs text-ink-400">
+              <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-500" /> Escribe la estación y elige la sugerencia para ubicarla en el mapa. Después de guardar puedes adjuntar el boleto.
+            </p>
+          ) : null}
+        </>
+      )}
+    </FormSheet>
+  );
+}
 
 /** Enlace de Airbnb, Booking… arriba del formulario: se pega y llena nombre y fechas */
 function BookingLinkField({

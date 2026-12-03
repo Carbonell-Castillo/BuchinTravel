@@ -1,6 +1,7 @@
 import { datePart, eachDay, parseDateTime, timePart } from "./dates";
-import type { Activity, Destination, Flight, Lodging, TripBundle } from "./types";
+import type { Activity, Destination, Flight, Lodging, Train, TripBundle } from "./types";
 import { LogIn, LogOut, type LucideIcon, Plane, PlaneLanding } from "lucide-react";
+import { TRAIN_MODES } from "./trains";
 
 /** Todos los días del viaje (rango de fechas + días con actividades fuera del rango). */
 export function tripDays(b: TripBundle): string[] {
@@ -34,6 +35,18 @@ export function activitiesOn(b: TripBundle, day: string): Activity[] {
     .sort((x, y) => (x.start_time ?? "99").localeCompare(y.start_time ?? "99") || x.id - y.id);
 }
 
+/** "Estación de Kioto" → "Kioto"; "Tokyo Station" → "Tokyo" (para textos cortos) */
+export function shortStation(name: string): string {
+  return name.replace(/^(estaci[oó]n( de)?|gare( de)?|stazione( di)?)\s+/i, "").replace(/\s*(駅|역)$|\s+(station|sta\.?|eki|hauptbahnhof|hbf)$/i, "").trim() || name;
+}
+
+/** Próximo tren (o el que va en camino) */
+export function nextTrain(b: TripBundle, now = new Date()): Train | undefined {
+  return [...(b.trains ?? [])]
+    .filter((t) => parseDateTime(t.arrive_at ?? t.depart_at).getTime() > now.getTime() - 10 * 60_000)
+    .sort((x, y) => x.depart_at.localeCompare(y.depart_at))[0];
+}
+
 export function nextFlight(b: TripBundle, now = new Date()): Flight | undefined {
   return [...b.flights]
     .filter((f) => parseDateTime(f.depart_at).getTime() > now.getTime() - 30 * 60_000)
@@ -58,6 +71,8 @@ export function activityAddress(b: TripBundle, a: Activity): string | null {
 export type DayEvent =
   | { kind: "flight-dep"; time: string | null; flight: Flight }
   | { kind: "flight-arr"; time: string | null; flight: Flight }
+  | { kind: "train-dep"; time: string | null; train: Train }
+  | { kind: "train-arr"; time: string | null; train: Train }
   | { kind: "check-in"; time: string | null; lodging: Lodging }
   | { kind: "check-out"; time: string | null; lodging: Lodging }
   | { kind: "activity"; time: string | null; activity: Activity };
@@ -69,6 +84,10 @@ export function eventInfo(e: Exclude<DayEvent, { kind: "activity" }>, verbose = 
       return { icon: Plane, text: `${verbose ? "Vuelo " : ""}${e.flight.from_code} → ${e.flight.to_code}` };
     case "flight-arr":
       return { icon: PlaneLanding, text: `Llegada a ${verbose ? e.flight.to_city || e.flight.to_code : e.flight.to_code}` };
+    case "train-dep":
+      return { icon: TRAIN_MODES[e.train.mode]?.icon ?? TRAIN_MODES.train.icon, text: `${verbose ? `${TRAIN_MODES[e.train.mode]?.label ?? "Tren"} ` : ""}${shortStation(e.train.from_station)} → ${shortStation(e.train.to_station)}` };
+    case "train-arr":
+      return { icon: TRAIN_MODES[e.train.mode]?.arrive ?? TRAIN_MODES.train.arrive, text: `Llegada a ${verbose ? e.train.to_station : shortStation(e.train.to_station)}` };
     case "check-in":
       return { icon: LogIn, text: `Check-in${verbose ? " ·" : ""} ${e.lodging.name}` };
     case "check-out":
@@ -81,6 +100,10 @@ export function dayEvents(b: TripBundle, day: string): DayEvent[] {
   for (const f of b.flights) {
     if (datePart(f.depart_at) === day) ev.push({ kind: "flight-dep", time: timePart(f.depart_at), flight: f });
     if (f.arrive_at && datePart(f.arrive_at) === day) ev.push({ kind: "flight-arr", time: timePart(f.arrive_at), flight: f });
+  }
+  for (const t of b.trains ?? []) {
+    if (datePart(t.depart_at) === day) ev.push({ kind: "train-dep", time: timePart(t.depart_at), train: t });
+    if (t.arrive_at && datePart(t.arrive_at) === day) ev.push({ kind: "train-arr", time: timePart(t.arrive_at), train: t });
   }
   for (const l of b.lodgings) {
     if (datePart(l.check_in) === day) ev.push({ kind: "check-in", time: timePart(l.check_in), lodging: l });

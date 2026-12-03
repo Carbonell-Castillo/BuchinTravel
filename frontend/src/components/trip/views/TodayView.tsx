@@ -6,23 +6,25 @@ import { NextFlightHero } from "../FlightBits";
 import { RepackBanner, useRepack } from "../Repack";
 import { useEventSheet, type TripEvent } from "../EventSheet";
 import { dayCoords, useWeather, weatherInfo } from "@/lib/weather";
-import { useEffect, useMemo } from "react";
+import { createElement, useEffect, useMemo } from "react";
 import { countryName } from "@/lib/countries";
-import { fmtDate, fmtDayLong, fmtTime, fmtWeekday, parseUTC, relativeTime, todayISO, tripPhase } from "@/lib/dates";
+import { addDays, datePart, fmtDate, fmtDayLong, fmtTime, fmtWeekday, parseUTC, relativeTime, todayISO, tripPhase } from "@/lib/dates";
 import { CATEGORIES, NOTE_COLORS } from "@/lib/theme";
 import { useCoverStyle } from "@/lib/covers";
 import { NearbyCard } from "../Geo";
-import { activitiesOn, dayEvents, destinationOn, eventInfo, lodgingOn, nextFlight, tripDays } from "@/lib/trip";
+import { activitiesOn, dayEvents, destinationOn, eventInfo, lodgingOn, nextFlight, nextTrain, tripDays } from "@/lib/trip";
+import { trainMode } from "@/lib/trains";
+import { TrainCard } from "../TrainBits";
 import { cn, firstName, money } from "@/lib/format";
 import { Avatar, Flag, IconTile, itemVariants, listVariants, TripIcon } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/Button";
 import { useNow } from "@/components/ui/hooks";
 import { CheckCircle, LodgingCard, TicketButton } from "../cards";
 import { useActivityDetail } from "../ActivityDetail";
-import { ActivityForm, FlightForm } from "../forms";
+import { ActivityForm, FlightForm, TrainForm } from "../forms";
 import { useEditor } from "../useEditor";
 import { useTrip } from "../TripContext";
-import type { Activity, ChecklistItem, Flight } from "@/lib/types";
+import type { Activity, ChecklistItem, Flight, Train } from "@/lib/types";
 import { LIST_ORDER, LISTS, type ListKey } from "@/lib/checklist";
 import { Ring } from "./ChecklistView";
 
@@ -467,6 +469,14 @@ export function TodayView() {
   const now = useNow(30_000);
   const today = todayISO();
   const flight = nextFlight(data, now);
+  // Próximo tren: solo si sale hoy o mañana (o va en camino)
+  const train = (() => {
+    const t = nextTrain(data, now);
+    if (!t) return undefined;
+    const d = datePart(t.depart_at)!;
+    return d <= addDays(today, 1) ? t : undefined;
+  })();
+  const trainEd = useEditor<Train>();
   const lodging = lodgingOn(data, today) ?? (tripPhase(data.trip.start_date, data.trip.end_date).phase === "upcoming" ? data.lodgings[0] : undefined);
   const pinned = data.notes.filter((n) => n.pinned);
   const pending = data.checklist.filter((c) => !c.done);
@@ -498,6 +508,21 @@ export function TodayView() {
           <motion.div variants={itemVariants}>
             <NextFlightHero flight={flight} compact onEdit={canEdit ? () => flightEd.openEdit(flight) : undefined} />
           </motion.div>
+        ) : null}
+
+        {train ? (
+          <motion.section variants={itemVariants} className="flex flex-col gap-2">
+            <div className="flex items-center justify-between px-1">
+              <h2 className="flex items-center gap-2 text-base font-bold text-ink-800">
+                {createElement(trainMode(train).icon, { className: "h-4.5 w-4.5", style: { color: trainMode(train).color } })}
+                {datePart(train.depart_at) === today ? `Hoy tomas el ${trainMode(train).label.toLowerCase()}` : `Mañana tomas el ${trainMode(train).label.toLowerCase()}`}
+              </h2>
+              <button onClick={() => go("trenes", { train: String(train.id) })} className="text-xs font-semibold text-brand-600 hover:underline">
+                Ver todos
+              </button>
+            </div>
+            <TrainCard train={train} onEdit={canEdit ? () => trainEd.openEdit(train) : undefined} />
+          </motion.section>
         ) : null}
 
         {lodging ? (
@@ -590,6 +615,7 @@ export function TodayView() {
       <FlightForm key={`f${flightEd.key}`} open={flightEd.open} onClose={flightEd.close} item={flightEd.item} />
       {pack.element}
       {events.element}
+      <TrainForm key={`tt${trainEd.key}`} open={trainEd.open} onClose={trainEd.close} item={trainEd.item} />
     </div>
   );
 }
