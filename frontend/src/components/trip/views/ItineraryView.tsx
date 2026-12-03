@@ -152,8 +152,8 @@ function EventRow({ e, onOpen }: { e: TripEvent; onOpen: () => void }) {
         </span>
       )}
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[15px] font-bold">{title}</span>
-        {sub ? <span className="block truncate text-xs font-medium opacity-70">{sub}</span> : null}
+        <span className="line-clamp-2 block text-[15px] font-bold leading-snug [overflow-wrap:anywhere]">{title}</span>
+        {sub ? <span className="line-clamp-2 block text-xs font-medium opacity-70 sm:line-clamp-1">{sub}</span> : null}
       </span>
       {(flight || train) && docs ? (
         <span className="hidden shrink-0 items-center gap-1 rounded-full bg-white px-2 py-1 text-[11px] font-bold text-sky-700 shadow-soft sm:inline-flex" style={tm ? { color: tm.color } : undefined}>
@@ -207,7 +207,7 @@ function DayDetail({ day, index, onAdd, onEdit, onEvent }: { day: string; index:
   };
 
   return (
-    <div className="grid gap-5 lg:grid-cols-[1fr_minmax(0,380px)]">
+    <div className="grid gap-5 md:grid-cols-[1fr_minmax(0,290px)] lg:grid-cols-[1fr_minmax(0,380px)]">
       <div className="flex min-w-0 flex-col gap-3">
         <div className="card flex flex-wrap items-center justify-between gap-3 p-5" style={dest?.color ? { boxShadow: `inset 4px 0 0 ${dest.color}` } : undefined}>
           <div className="min-w-0">
@@ -307,8 +307,8 @@ function DayDetail({ day, index, onAdd, onEdit, onEvent }: { day: string; index:
       </div>
 
       {markers.length ? (
-        <div className="lg:sticky lg:top-6 lg:self-start">
-          <TripMap markers={markers} route={route} me={geoPos} className="h-72 rounded-3xl shadow-soft ring-1 ring-ink-900/5 lg:h-[calc(100dvh-8rem)] lg:max-h-[560px]" />
+        <div className="md:sticky md:top-6 md:self-start">
+          <TripMap markers={markers} route={route} me={geoPos} className="h-72 rounded-3xl shadow-soft ring-1 ring-ink-900/5 md:h-[calc(100dvh-8rem)] md:max-h-[560px]" />
           <p className="mt-2 px-1 text-xs text-ink-400">Los números siguen el orden del día.</p>
         </div>
       ) : null}

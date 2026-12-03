@@ -49,6 +49,11 @@
     -webkit-tap-highlight-color: transparent;
     text-rendering: optimizeLegibility;
   }
+  /* Las celdas de una cuadrícula pueden encogerse: sin esto, una tarjeta con texto largo
+     ensancha su columna más que la pantalla (scroll horizontal en celulares angostos, p. ej. Z Fold) */
+  .grid > * {
+    min-width: 0;
+  }
   /* En celular todo un poco más grande (textos, botones y espacios usan rem) */
   @media (max-width: 639px) {
     html {
@@ -57,6 +62,9 @@
   }
   body {
     @apply bg-sand-100 text-ink-900 font-sans antialiased;
+    /* Red de seguridad: nada puede ensanchar la página hacia los lados. En Android, si algo
+       sobresale, el navegador agranda la página y la barra de abajo queda fuera de la pantalla. */
+    overflow-x: clip;
   }
   h1, h2, h3, h4 {
     @apply font-display tracking-tight;

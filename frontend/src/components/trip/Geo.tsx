@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/Button";
 import { IconTile } from "@/components/ui/Bits";
 import { Switch } from "@/components/ui/Field";
 import { useTrip } from "./TripContext";
+import { isInstalledApp } from "@/lib/push";
 
 /* ------------------------------- Tipos ------------------------------- */
 
@@ -409,7 +410,9 @@ export function NearbyCard() {
               : geo.status === "asking"
                 ? "Buscando tu ubicación…"
                 : geo.status === "denied"
-                  ? "El navegador bloqueó la ubicación. Permítela en los ajustes del sitio."
+                  ? isInstalledApp()
+                    ? "La ubicación está bloqueada. Actívala en Ajustes → Apps → BuchinTravel (o Chrome) → Permisos → Ubicación y toca Reintentar."
+                    : "La ubicación está bloqueada. Permítela en el candado de la barra de direcciones y toca Reintentar."
                   : geo.status === "unavailable"
                     ? "Este navegador no permite ubicación aquí (se necesita HTTPS)."
                     : pos && pos.accuracy > MAX_ACCURACY
@@ -421,6 +424,21 @@ export function NearbyCard() {
           <Button size="sm" onClick={() => geo.setEnabled(true)}>
             Activar
           </Button>
+        ) : geo.status === "denied" ? (
+          <div className="flex shrink-0 flex-col gap-1.5">
+            <Button
+              size="sm"
+              onClick={() => {
+                geo.setEnabled(false);
+                window.setTimeout(() => geo.setEnabled(true), 50);
+              }}
+            >
+              Reintentar
+            </Button>
+            <button onClick={() => geo.setEnabled(false)} className="text-[11px] font-semibold text-ink-400 hover:text-ink-700">
+              Ocultar
+            </button>
+          </div>
         ) : null}
       </div>
       {geo.status === "on" ? (
@@ -485,7 +503,7 @@ export function GeoSettings() {
       />
       <p className="px-1 text-xs text-ink-400">
         {geo.status === "denied"
-          ? "El navegador bloqueó la ubicación: permítela en los ajustes del sitio."
+          ? "La ubicación está bloqueada: actívala en los ajustes del teléfono o del navegador para este sitio."
           : geo.status === "unavailable"
             ? "La ubicación solo funciona con HTTPS."
             : "Solo en este dispositivo. Tu ubicación no se guarda ni se envía al servidor: solo se registra qué lugares visitaron."}

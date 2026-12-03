@@ -181,11 +181,11 @@ function TripsInner() {
             </p>
             <h1 className="mt-1 text-3xl font-bold sm:text-4xl">Tus viajes</h1>
           </div>
-          <div className="flex gap-2">
-            <Button variant="secondary" onClick={() => setJoining(true)}>
-              <Ticket className="h-4 w-4" /> Tengo una invitación
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
+            <Button variant="secondary" onClick={() => setJoining(true)} className="min-w-0 px-3 sm:px-5">
+              <Ticket className="h-4 w-4 shrink-0" /> <span className="truncate"><span className="sm:hidden">Invitación</span><span className="hidden sm:inline">Tengo una invitación</span></span>
             </Button>
-            <Button onClick={() => setCreating(true)}>
+            <Button onClick={() => setCreating(true)} className="min-w-0 px-3 sm:px-5">
               <Plus className="h-4.5 w-4.5" /> Nuevo viaje
             </Button>
           </div>

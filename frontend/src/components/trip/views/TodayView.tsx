@@ -27,6 +27,7 @@ import { useTrip } from "../TripContext";
 import type { Activity, ChecklistItem, Flight, Train } from "@/lib/types";
 import { LIST_ORDER, LISTS, type ListKey } from "@/lib/checklist";
 import { Ring } from "./ChecklistView";
+import { PushPrompt } from "@/components/PushPrompt";
 
 function CountUp({ to, className }: { to: number; className?: string }) {
   const mv = useMotionValue(0);
@@ -498,6 +499,7 @@ export function TodayView() {
   return (
     <div className="flex flex-col gap-5">
       <Hero />
+      <PushPrompt />
       <RepackBanner onRepack={pack.repack} busy={pack.busy} />
       <NearbyCard />
       <DayStrip />
@@ -512,12 +514,12 @@ export function TodayView() {
 
         {train ? (
           <motion.section variants={itemVariants} className="flex flex-col gap-2">
-            <div className="flex items-center justify-between px-1">
-              <h2 className="flex items-center gap-2 text-base font-bold text-ink-800">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <h2 className="flex min-w-0 items-center gap-2 text-base font-bold text-ink-800">
                 {createElement(trainMode(train).icon, { className: "h-4.5 w-4.5", style: { color: trainMode(train).color } })}
                 {datePart(train.depart_at) === today ? `Hoy tomas el ${trainMode(train).label.toLowerCase()}` : `Mañana tomas el ${trainMode(train).label.toLowerCase()}`}
               </h2>
-              <button onClick={() => go("trenes", { train: String(train.id) })} className="text-xs font-semibold text-brand-600 hover:underline">
+              <button onClick={() => go("trenes", { train: String(train.id) })} className="shrink-0 text-xs font-semibold text-brand-600 hover:underline">
                 Ver todos
               </button>
             </div>
@@ -527,11 +529,11 @@ export function TodayView() {
 
         {lodging ? (
           <motion.section variants={itemVariants} className="flex flex-col gap-2">
-            <div className="flex items-center justify-between px-1">
-              <h2 className="flex items-center gap-2 text-base font-bold text-ink-800">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <h2 className="flex min-w-0 items-center gap-2 text-base font-bold text-ink-800">
                 <BedDouble className="h-4.5 w-4.5 text-blue-600" /> {lodgingOn(data, today) ? "Esta noche duermes en" : "Tu primer hospedaje"}
               </h2>
-              <button onClick={() => go("hospedaje")} className="text-xs font-semibold text-brand-600 hover:underline">
+              <button onClick={() => go("hospedaje")} className="shrink-0 text-xs font-semibold text-brand-600 hover:underline">
                 Ver todos
               </button>
             </div>

@@ -92,13 +92,13 @@ export function NextFlightHero({ flight, onEdit, compact }: { flight: Flight; on
       <div className={cn("relative flex flex-col gap-4 p-5", compact ? "" : "sm:p-7")}>
         {/* Encabezado */}
         <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-bold uppercase tracking-wider ring-1 ring-white/20 backdrop-blur-md">
-            <Plane className="h-3.5 w-3.5" /> {boarding ? "¡Abordando!" : "Próximo vuelo"}
+          <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-bold uppercase tracking-wider ring-1 ring-white/20 backdrop-blur-md">
+            <Plane className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">{boarding ? "¡Abordando!" : "Próximo vuelo"}</span>
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2">
             <AirlineLogo flight={flight} className="h-9 w-9" />
             <div className="text-right leading-tight">
-              <p className="max-w-[9rem] truncate text-sm font-bold">{flight.airline || "Vuelo"}</p>
+              <p className="max-w-[7rem] truncate text-sm font-bold min-[400px]:max-w-[9rem]">{flight.airline || "Vuelo"}</p>
               {flight.flight_number ? <p className="font-mono text-xs font-bold text-white/70">{flight.flight_number}</p> : null}
             </div>
             {onEdit ? (
@@ -112,11 +112,11 @@ export function NextFlightHero({ flight, onEdit, compact }: { flight: Flight; on
         {/* Ruta */}
         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
           <div className="min-w-0">
-            <p className="font-display text-4xl font-bold leading-none tracking-wide sm:text-5xl">{flight.from_code}</p>
+            <p className="font-display text-[2rem] font-bold leading-none tracking-wide min-[380px]:text-4xl sm:text-5xl">{flight.from_code}</p>
             <p className="mt-1 truncate text-xs font-semibold text-white/75">{flight.from_city}</p>
             <p className="mt-1 text-sm font-bold">{fmtTime(flight.depart_at)}</p>
           </div>
-          <div className="flex w-16 items-center sm:w-28">
+          <div className="flex w-12 items-center min-[380px]:w-16 sm:w-28">
             <span className="h-1.5 w-1.5 rounded-full bg-white/60" />
             <span className="flex-1 border-t-2 border-dashed border-white/40" />
             <motion.span animate={{ x: [0, 4, 0] }} transition={{ duration: 2.5, repeat: Infinity }}>
@@ -126,7 +126,7 @@ export function NextFlightHero({ flight, onEdit, compact }: { flight: Flight; on
             <span className="h-1.5 w-1.5 rounded-full bg-white" />
           </div>
           <div className="min-w-0 text-right">
-            <p className="font-display text-4xl font-bold leading-none tracking-wide sm:text-5xl">{flight.to_code}</p>
+            <p className="font-display text-[2rem] font-bold leading-none tracking-wide min-[380px]:text-4xl sm:text-5xl">{flight.to_code}</p>
             <p className="mt-1 truncate text-xs font-semibold text-white/75">{flight.to_city}</p>
             {flight.arrive_at ? (
               <p className="mt-1 text-sm font-bold">
