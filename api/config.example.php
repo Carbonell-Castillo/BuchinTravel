@@ -24,4 +24,10 @@ return [
     'allow_registration' => true,
 
     'max_trip_members' => 2,
+
+    // Notificaciones push: las llaves se generan solas. Pon tu dominio en app_url.
+    'app_url' => 'https://tu-dominio.com',
+    // Clave para el cron de Hostinger (recordatorios):  https://tu-dominio.com/api/cron.php?key=ESTA_CLAVE
+    // o por línea de comandos:  php /home/USUARIO/public_html/api/cron.php
+    'cron_key' => '',
 ];

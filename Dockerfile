@@ -21,7 +21,7 @@ RUN composer install --no-dev --no-progress --optimize-autoloader --ignore-platf
 
 # 3) Servidor PHP + Apache
 FROM php:8.3-apache
-RUN docker-php-ext-install pdo_mysql \
+RUN docker-php-ext-install pdo_mysql bcmath \
  && a2enmod rewrite headers expires \
  && rm -rf /var/lib/apt/lists/*
 COPY docker/apache.conf /etc/apache2/sites-available/000-default.conf

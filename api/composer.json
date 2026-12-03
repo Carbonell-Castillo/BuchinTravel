@@ -5,7 +5,8 @@
     "require": {
         "php": ">=8.2",
         "anthropic-ai/sdk": "^1.14",
-        "guzzlehttp/guzzle": "^7"
+        "guzzlehttp/guzzle": "^7",
+        "minishlink/web-push": "^9"
     },
     "config": {
         "optimize-autoloader": true,

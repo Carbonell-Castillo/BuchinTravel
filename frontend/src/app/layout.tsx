@@ -10,7 +10,7 @@ export const metadata: Metadata = {
   title: { default: "BuchinTravel · Tu viaje en orden", template: "%s · BuchinTravel" },
   description: "Vuelos, boletos, itinerario, hospedaje, lugares y mapa de tu viaje en un solo lugar. Compártelo con tu acompañante.",
   manifest: "/manifest.webmanifest",
-  icons: { icon: "/icon.svg", apple: "/icon.svg" },
+  icons: { icon: [{ url: "/icon.svg", type: "image/svg+xml" }, { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }], apple: "/icons/apple-touch-icon.png" },
   appleWebApp: { capable: true, title: "BuchinTravel", statusBarStyle: "default" },
   robots: { index: false, follow: false },
 };

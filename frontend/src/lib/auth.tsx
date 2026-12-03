@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api, getToken, setToken } from "./api";
+import { forgetDevice, registerServiceWorker, syncPush } from "./push";
 import type { User } from "./types";
 
 interface AuthState {
@@ -27,11 +28,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(u);
       setLoading(false);
     };
+    registerServiceWorker();
     if (!token) {
       queueMicrotask(() => done(null));
     } else {
       api<{ user: User }>("auth.php?action=me")
-        .then((r) => done(r.user))
+        .then((r) => {
+          done(r.user);
+          void syncPush(); // refresca este dispositivo y su zona horaria
+        })
         .catch(() => done(null));
     }
     const onUnauthorized = () => setUser(null);
@@ -49,6 +54,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
     setToken(r.token);
     setUser(r.user);
+    void syncPush();
     return r.user;
   }, []);
 
@@ -66,6 +72,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(async () => {
+    await forgetDevice().catch(() => {});
     try {
       await api("auth.php?action=logout", { method: "POST" });
     } catch {

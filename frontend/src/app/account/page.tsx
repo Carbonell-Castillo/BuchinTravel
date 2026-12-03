@@ -15,6 +15,7 @@ import { Field, Input } from "@/components/ui/Field";
 import { useToast } from "@/components/ui/Toast";
 import { UserMenu } from "@/components/UserMenu";
 import { AiKeySettings } from "@/components/AiKeySettings";
+import { NotificationSettings } from "@/components/NotificationSettings";
 
 function AccountInner() {
   const { user, setUser } = useAuth();
@@ -116,6 +117,7 @@ function AccountInner() {
             </Button>
           </div>
         </form>
+        <NotificationSettings />
         <AiKeySettings />
       </main>
     </div>

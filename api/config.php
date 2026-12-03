@@ -47,6 +47,14 @@ $defaults = [
     // Orígenes permitidos para desarrollo (next dev en :3000)
     'cors_origins'       => array_filter(array_map('trim', explode(',', (string) $env('CORS_ORIGINS', 'http://localhost:3000,http://127.0.0.1:3000')))),
 
+    // Notificaciones push (Web Push). Las llaves VAPID se generan solas en storage/.vapid.json;
+    // aquí solo si quieres fijarlas. app_url es el sitio (se usa como contacto VAPID).
+    'app_url'            => $env('APP_URL', ''),
+    'vapid_public'       => $env('VAPID_PUBLIC', ''),
+    'vapid_private'      => $env('VAPID_PRIVATE', ''),
+    // Clave para llamar api/cron.php por URL (cron de Hostinger). Vacío = solo por línea de comandos
+    'cron_key'           => $env('CRON_KEY', ''),
+
     // Modelo de Claude que usa el asistente
     'ai_model'           => $env('AI_MODEL', 'claude-sonnet-5-5'),
     // Opcional: URL base distinta para la API de Anthropic (proxy). Vacío = oficial

@@ -9,7 +9,7 @@
  */
 declare(strict_types=1);
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 function schema_version_file(): string
 {
@@ -41,6 +41,7 @@ function maybe_migrate(PDO $pdo): void
         migrate_v3($pdo);
         migrate_v4($pdo);
         migrate_v5($pdo);
+        migrate_v6($pdo);
     } catch (Throwable $e) {
         error_log('[BuchinTravel] Migración fallida: ' . $e->getMessage());
         return;
@@ -146,3 +147,40 @@ SQL);
         $pdo->exec('ALTER TABLE activities ADD COLUMN route TEXT NULL AFTER notes');
     }
 }
+
+/** v6: notificaciones push (dispositivos suscritos, avisos enviados y preferencias) */
+function migrate_v6(PDO $pdo): void
+{
+    $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNSIGNED NOT NULL,
+  endpoint TEXT NOT NULL,
+  endpoint_hash CHAR(64) NOT NULL,
+  p256dh VARCHAR(255) NOT NULL,
+  auth VARCHAR(255) NOT NULL,
+  tz VARCHAR(64) NULL,
+  user_agent VARCHAR(190) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_seen DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_push_endpoint (endpoint_hash),
+  KEY idx_push_user (user_id),
+  CONSTRAINT fk_push_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+    $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS push_sent (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNSIGNED NOT NULL,
+  kind_key VARCHAR(120) NOT NULL,
+  sent_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_push_sent (user_id, kind_key),
+  KEY idx_push_sent_at (sent_at),
+  CONSTRAINT fk_push_sent_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+    if (!column_exists($pdo, 'users', 'notify_prefs')) {
+        $pdo->exec('ALTER TABLE users ADD COLUMN notify_prefs TEXT NULL AFTER color');
+    }
+}
+

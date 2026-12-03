@@ -267,6 +267,13 @@ function require_user(): array
     if (!$u) {
         fail('Tu sesión expiró. Vuelve a iniciar sesión.', 401);
     }
+    // Recordatorios "de paso" (cada ~5 min) por si el servidor no tiene cron
+    static $tick = false;
+    if (!$tick && PHP_SAPI !== 'cli') {
+        $tick = true;
+        require_once __DIR__ . '/reminders.php';
+        reminders_piggyback();
+    }
     return $u;
 }
 
@@ -316,6 +323,9 @@ function log_activity(int $tripId, ?int $userId, string $action, ?string $entity
         'INSERT INTO activity_log (trip_id, user_id, action, entity_type, entity_id, summary) VALUES (?, ?, ?, ?, ?, ?)',
         [$tripId, $userId, $action, $entityType, $entityId, mb_substr($summary, 0, 255)]
     );
+    // Aviso push a los demás integrantes (sale después de responder)
+    require_once __DIR__ . '/push.php';
+    push_on_change($tripId, $userId, $entityType, $summary);
 }
 
 /* ------------------------------------------------------------------ */
