@@ -1,9 +1,10 @@
 "use client";
 
 import { animate, motion, useMotionValue, useTransform } from "motion/react";
-import { ArrowRight, BedDouble, CalendarDays, Check, CircleDashed, DoorOpen, FileText, History, ListTodo, Luggage, MapPin, Pin, Plus, Umbrella, Wallet } from "lucide-react";
+import { ArrowRight, BedDouble, CalendarDays, Check, ChevronRight, CircleDashed, DoorOpen, FileText, History, ListTodo, Luggage, MapPin, Pin, Plus, Umbrella, Wallet } from "lucide-react";
 import { NextFlightHero } from "../FlightBits";
 import { RepackBanner, useRepack } from "../Repack";
+import { useEventSheet, type TripEvent } from "../EventSheet";
 import { dayCoords, useWeather, weatherInfo } from "@/lib/weather";
 import { useEffect, useMemo } from "react";
 import { countryName } from "@/lib/countries";
@@ -306,7 +307,7 @@ function Card({ title, icon, action, children, className }: { title: string; ico
   );
 }
 
-function TodayPlan({ onAdd, onEdit }: { onAdd: (day: string) => void; onEdit: (a: Activity) => void }) {
+function TodayPlan({ onAdd, onEdit, onEvent }: { onAdd: (day: string) => void; onEdit: (a: Activity) => void; onEvent: (e: TripEvent) => void }) {
   const { data, go, canEdit, toggle } = useTrip();
   const today = todayISO();
   const days = tripDays(data);
@@ -346,12 +347,15 @@ function TodayPlan({ onAdd, onEdit }: { onAdd: (day: string) => void; onEdit: (a
             }
             const info = eventInfo(e, true);
             return (
-              <li key={key} className="flex items-center gap-3 rounded-2xl bg-sky-50/70 p-2">
-                <IconTile icon={info.icon} color="#0284c7" size="md" />
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold text-sky-700">{e.time ? fmtTime(e.time) : "Sin hora"}</p>
-                  <p className="truncate text-[15px] font-semibold text-sky-900">{info.text}</p>
-                </div>
+              <li key={key}>
+                <button onClick={() => onEvent(e)} className="flex w-full items-center gap-3 rounded-2xl bg-sky-50/70 p-2 text-left transition hover:bg-sky-100/70">
+                  <IconTile icon={info.icon} color="#0284c7" size="md" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold text-sky-700">{e.time ? fmtTime(e.time) : "Sin hora"}</p>
+                    <p className="truncate text-[15px] font-semibold text-sky-900">{info.text}</p>
+                  </div>
+                  <ChevronRight className="mr-1 h-4.5 w-4.5 shrink-0 text-sky-700/50" />
+                </button>
               </li>
             );
           })}
@@ -470,6 +474,7 @@ export function TodayView() {
   const detail = useActivityDetail();
   const flightEd = useEditor<Flight>();
   const pack = useRepack();
+  const events = useEventSheet();
 
   const spent = useMemo(() => {
     const byCur = new Map<string, number>();
@@ -509,7 +514,7 @@ export function TodayView() {
           </motion.section>
         ) : null}
 
-        <TodayPlan onAdd={(day) => actEd.openNew({ day })} onEdit={detail.openDetail} />
+        <TodayPlan onAdd={(day) => actEd.openNew({ day })} onEdit={detail.openDetail} onEvent={events.openEvent} />
 
         {pinned.length ? (
           <Card
@@ -584,6 +589,7 @@ export function TodayView() {
       {detail.element}
       <FlightForm key={`f${flightEd.key}`} open={flightEd.open} onClose={flightEd.close} item={flightEd.item} />
       {pack.element}
+      {events.element}
     </div>
   );
 }

@@ -6,7 +6,8 @@ export function money(amount: number, currency: string, compact = false): string
       style: "currency",
       currency,
       maximumFractionDigits: compact || Math.abs(amount) >= 1000 ? 0 : 2,
-      minimumFractionDigits: 0,
+      // $608.40 en lugar de $608.4; los enteros sin decimales ($600)
+      minimumFractionDigits: compact || Math.abs(amount) >= 1000 || Number.isInteger(Math.round(amount * 100) / 100) ? 0 : 2,
     }).format(amount);
   } catch {
     return `${amount.toFixed(2)} ${currency}`;

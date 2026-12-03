@@ -1,13 +1,16 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
-import { AlertTriangle, ArrowLeftRight, BedDouble, ChevronDown, CircleCheck, Clock, Coffee, Lightbulb, MapPin, Moon, Paperclip, Pin, Star, Sun, Sunrise, Ticket, UtensilsCrossed, X } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, BedDouble, ChevronDown, CircleCheck, ClipboardPaste, Clock, ExternalLink, Link2, Coffee, Lightbulb, MapPin, Moon, Paperclip, Pin, Star, Sun, Sunrise, Ticket, UtensilsCrossed, X } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { countryName, COUNTRY_CURRENCY } from "@/lib/countries";
 import { fmtDate, fmtTime, nights, timePart, todayISO, toInputDateTime } from "@/lib/dates";
 import { addMinutes, guessCategory, minutesBetween, overlaps } from "@/lib/guess";
 import { CATEGORIES, DEST_COLORS, EXPENSE_CATEGORIES, NOTE_COLORS } from "@/lib/theme";
 import { activitiesOn, destinationOn, tripDays } from "@/lib/trip";
+import { bookingPlatform, parseBookingLink, platformIcon, type ParsedBooking } from "@/lib/booking";
+import { isMapsLink, resolveMapsLink, type MapsPlace } from "@/lib/maps";
+import { Spinner } from "@/components/ui/Spinner";
 import { cn } from "@/lib/format";
 import type { Activity, Category, Destination, Expense, ExpenseCategory, Flight, Lodging, Note, Place } from "@/lib/types";
 import { Flag, IconTile } from "@/components/ui/Bits";
@@ -236,6 +239,119 @@ export function FlightForm({ open, onClose, item, onSaved }: FormProps<Flight>) 
 
 /* ----------------------------- Hospedaje ----------------------------- */
 
+/** Enlace de Airbnb, Booking… arriba del formulario: se pega y llena nombre y fechas */
+function BookingLinkField({
+  value,
+  onChange,
+  onParsed,
+  onMaps,
+  error,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  onParsed: (b: ParsedBooking) => void;
+  onMaps: (m: MapsPlace) => void;
+  error?: string | null;
+}) {
+  const [filled, setFilled] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const platform = bookingPlatform(value);
+  const apply = (text: string) => {
+    // Enlace de Google Maps: llena la ubicación (no es el enlace de la reserva)
+    if (isMapsLink(text)) {
+      setBusy(true);
+      setFilled(null);
+      resolveMapsLink(text)
+        .then((m) => {
+          if (m) {
+            onMaps(m);
+            setFilled(m.lat != null ? `Ubicación${m.name ? ` de «${m.name}»` : ""} tomada de Google Maps` : null);
+          } else setFilled(null);
+        })
+        .finally(() => setBusy(false));
+      return;
+    }
+    const b = parseBookingLink(text);
+    if (!b) {
+      onChange(text.trim());
+      setFilled(null);
+      return;
+    }
+    onParsed(b);
+    const got = [b.name ? "nombre" : null, b.checkIn ? "fechas" : null].filter(Boolean);
+    setFilled(got.length ? `Tomamos ${got.join(" y ")} del enlace` : null);
+  };
+  const paste = async () => {
+    try {
+      const t = await navigator.clipboard.readText();
+      if (t) apply(t);
+    } catch {
+      /* sin permiso para leer el portapapeles */
+    }
+  };
+  return (
+    <div className={cn("rounded-2xl p-3 ring-1 transition", platform ? "bg-white ring-2" : "bg-sand-50 ring-ink-100")} style={platform ? { ["--tw-ring-color" as string]: `color-mix(in srgb, ${platform.color} 45%, transparent)` } : undefined}>
+      <div className="mb-2 flex items-center gap-2">
+        {platform ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={platformIcon(platform)} alt="" className="h-6 w-6 rounded-md bg-white" />
+        ) : (
+          <span className="grid h-6 w-6 place-items-center rounded-md bg-white text-ink-400 shadow-soft">
+            <Link2 className="h-3.5 w-3.5" />
+          </span>
+        )}
+        <p className="min-w-0 flex-1 text-sm font-bold text-ink-800">{platform ? `Reserva en ${platform.label}` : "Enlace de la reserva o de Maps"}</p>
+        {busy ? <Spinner className="h-4 w-4 text-ink-300" /> : null}
+        {value ? (
+          <a href={value} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-brand-600 hover:underline">
+            Abrir <ExternalLink className="h-3 w-3" />
+          </a>
+        ) : null}
+      </div>
+      <div className="flex gap-2">
+        <input
+          type="url"
+          inputMode="url"
+          value={value}
+          onChange={(e) => {
+            onChange(e.target.value);
+            setFilled(null);
+          }}
+          onPaste={(e) => {
+            const t = e.clipboardData.getData("text");
+            if (t) {
+              e.preventDefault();
+              apply(t);
+            }
+          }}
+          onBlur={() => {
+            const b = value ? parseBookingLink(value) : null;
+            if (b && b.url !== value) apply(value);
+          }}
+          placeholder="Pega el enlace de Airbnb, Booking o Google Maps"
+          className="h-11 min-w-0 flex-1 rounded-xl bg-white px-3 text-sm text-ink-800 ring-1 ring-ink-100 outline-none placeholder:text-ink-300 focus:ring-2 focus:ring-brand-300"
+        />
+        {value ? (
+          <button type="button" onClick={() => apply("")} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white text-ink-400 ring-1 ring-ink-100 hover:text-ink-700" aria-label="Quitar enlace">
+            <X className="h-4 w-4" />
+          </button>
+        ) : (
+          <button type="button" onClick={paste} className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl bg-ink-900 px-3.5 text-sm font-bold text-white hover:bg-ink-800">
+            <ClipboardPaste className="h-4 w-4" /> Pegar
+          </button>
+        )}
+      </div>
+      {error ? <p className="mt-1.5 px-1 text-sm text-rose-600">{error}</p> : filled ? (
+        <p className="mt-1.5 flex items-center gap-1 px-1 text-xs font-semibold text-emerald-700">
+          <CircleCheck className="h-3.5 w-3.5" /> {filled}
+        </p>
+      ) : !value ? (
+        <p className="mt-1.5 px-1 text-xs text-ink-400">Llenamos por ti el nombre, las fechas o la ubicación que traiga el enlace.</p>
+      ) : null}
+    </div>
+  );
+}
+
 export function LodgingForm({ open, onClose, item, onSaved }: FormProps<Lodging>) {
   const { data } = useTrip();
   const center = useFallbackCenter();
@@ -279,6 +395,25 @@ export function LodgingForm({ open, onClose, item, onSaved }: FormProps<Lodging>
     >
       {(err) => (
         <>
+          <BookingLinkField
+            value={f.url}
+            error={fieldErr(err, "url")}
+            onChange={(v) => set("url", v)}
+            onMaps={(m) => {
+              if (m.lat != null) setLoc({ address: m.address ?? loc.address, lat: m.lat, lng: m.lng });
+              if (m.name) setF((p) => ({ ...p, name: p.name || m.name! }));
+            }}
+            onParsed={(b) =>
+              setF((p) => ({
+                ...p,
+                url: b.url,
+                name: p.name || b.name || "",
+                destination_id: p.destination_id || (b.checkIn ? String(destinationOn(data, b.checkIn)?.id ?? "") : ""),
+                check_in: b.checkIn ? `${b.checkIn}T${p.check_in.match(/[T ](\d{2}:\d{2})/)?.[1] ?? "15:00"}` : p.check_in,
+                check_out: b.checkOut ? `${b.checkOut}T${p.check_out.match(/[T ](\d{2}:\d{2})/)?.[1] ?? "11:00"}` : p.check_out,
+              }))
+            }
+          />
           <Input label="Nombre" value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Hotel, Airbnb, casa de…" required error={fieldErr(err, "name")} />
           <DestinationChips value={f.destination_id} onChange={pickDest} />
           <div className="grid gap-3 sm:grid-cols-2">
@@ -290,13 +425,12 @@ export function LodgingForm({ open, onClose, item, onSaved }: FormProps<Lodging>
               <Moon className="h-4 w-4" /> {n} {n === 1 ? "noche" : "noches"}
             </p>
           ) : null}
-          <LocationPicker value={loc} onChange={setLoc} countryCode={dest?.country_code} fallbackCenter={center} icon={BedDouble} color="#2563eb" placeholderQuery={f.name || undefined} />
-          <More title="Confirmación, contacto y costo" defaultOpen={!!(f.confirmation || f.phone || f.url || f.cost)}>
+          <LocationPicker value={loc} onChange={setLoc} onName={(n) => setF((p) => ({ ...p, name: p.name || n }))} countryCode={dest?.country_code} fallbackCenter={center} icon={BedDouble} color="#2563eb" placeholderQuery={f.name || undefined} />
+          <More title="Confirmación, contacto y costo" defaultOpen={!!(f.confirmation || f.phone || f.cost)}>
             <div className="grid grid-cols-2 gap-3">
               <Input label="Confirmación" value={f.confirmation} onChange={(e) => set("confirmation", e.target.value)} placeholder="HMX12345" />
               <Input label="Teléfono" type="tel" value={f.phone} onChange={(e) => set("phone", e.target.value)} placeholder="+81 3 1234 5678" />
             </div>
-            <Input label="Enlace de la reserva" type="url" value={f.url} onChange={(e) => set("url", e.target.value)} placeholder="https://…" error={fieldErr(err, "url")} />
             <MoneyInput label={`Costo total (${data.trip.currency})`} value={f.cost} onChange={(v) => set("cost", v)} currency={data.trip.currency} />
           </More>
           <Textarea label="Notas" value={f.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Código de la puerta, wifi, desayuno incluido…" rows={2} />
@@ -343,7 +477,7 @@ export function PlaceForm({ open, onClose, item, onSaved }: FormProps<Place>) {
           <Input label="Nombre" value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Ej. Ichiran Ramen Shibuya" required error={fieldErr(err, "name")} />
           <CategoryGrid value={f.category} onChange={(v) => set("category", v)} layoutId="place-cat" />
           <DestinationChips value={f.destination_id} onChange={(v) => set("destination_id", v)} />
-          <LocationPicker value={loc} onChange={setLoc} countryCode={dest?.country_code} fallbackCenter={center} icon={cat.icon} color={cat.color} placeholderQuery={f.name || undefined} />
+          <LocationPicker value={loc} onChange={setLoc} onName={(n) => setF((p) => ({ ...p, name: p.name || n }))} countryCode={dest?.country_code} fallbackCenter={center} icon={cat.icon} color={cat.color} placeholderQuery={f.name || undefined} />
           <Field label="Precio">
             <div className="flex gap-2">
               {[1, 2, 3, 4].map((n) => (

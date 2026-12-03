@@ -1,11 +1,12 @@
 "use client";
 
-import { motion } from "motion/react";
-import { ArrowRight, Plus, Wallet } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { ArrowRight, ArrowRightLeft, CalendarDays, HandCoins, PieChart, Plus, Search, Users, Wallet, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { fmtDayLong } from "@/lib/dates";
+import { addDays, diffDays, eachDay, fmtDate, fmtDayLong, fmtWeekday, todayISO, tripPhase } from "@/lib/dates";
 import { EXPENSE_CATEGORIES } from "@/lib/theme";
 import { cn, firstName, money } from "@/lib/format";
+import { convert, useRates } from "@/lib/rates";
 import type { Expense, ExpenseCategory } from "@/lib/types";
 import { Avatar, EmptyState, IconTile, SectionHeader } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/Button";
@@ -13,53 +14,224 @@ import { ExpenseForm } from "../forms";
 import { useEditor } from "../useEditor";
 import { useTrip } from "../TripContext";
 
+const ALL = "__all";
+const CAT_KEYS = Object.keys(EXPENSE_CATEGORIES) as ExpenseCategory[];
+
+/** Gasto con su valor en la moneda que se está viendo */
+type Row = Expense & { value: number };
+
+/* ------------------------------ Gasto por día ------------------------------ */
+
+function DailyChart({ days, cur, today }: { days: { day: string; total: number }[]; cur: string; today: string }) {
+  const [hover, setHover] = useState<string | null>(null);
+  const max = Math.max(...days.map((d) => d.total), 1);
+  const spent = days.filter((d) => d.total > 0);
+  const avg = spent.length ? spent.reduce((s, d) => s + d.total, 0) / spent.length : 0;
+  const top = spent.reduce<{ day: string; total: number } | null>((a, d) => (!a || d.total > a.total ? d : a), null);
+  const active = days.find((d) => d.day === hover) ?? null;
+
+  return (
+    <div className="card flex flex-col p-5">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="flex items-center gap-1.5 text-sm font-bold text-ink-500">
+            <CalendarDays className="h-4 w-4" /> Gasto por día
+          </p>
+          <p className="mt-0.5 text-xs text-ink-400">
+            Promedio {money(avg, cur, true)} por día con gastos{top ? ` · el más alto: ${fmtWeekday(top.day)} ${fmtDate(top.day)}` : ""}
+          </p>
+        </div>
+        <AnimatePresence mode="wait">
+          {active ? (
+            <motion.div key={active.day} initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="shrink-0 rounded-xl bg-ink-900 px-3 py-1.5 text-right text-white">
+              <p className="text-[11px] font-semibold first-letter:uppercase text-white/60">{fmtDate(active.day, { weekday: "short", day: "numeric", month: "short" })}</p>
+              <p className="font-display text-sm font-bold">{money(active.total, cur)}</p>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+      </div>
+
+      <div className="no-scrollbar -mx-1 mt-4 overflow-x-auto px-1">
+        <div className="relative flex h-36 items-end gap-0.5" style={{ minWidth: days.length * 22 }}>
+          {/* Promedio: línea fina y recesiva */}
+          {avg ? (
+            <div className="pointer-events-none absolute inset-x-0 border-t border-ink-900/10" style={{ bottom: `${(avg / max) * 100}%` }}>
+              <span className="absolute -top-4 right-0 text-[10px] font-semibold text-ink-400">promedio</span>
+            </div>
+          ) : null}
+          {days.map((d, i) => (
+            <button
+              key={d.day}
+              type="button"
+              onMouseEnter={() => setHover(d.day)}
+              onMouseLeave={() => setHover(null)}
+              onFocus={() => setHover(d.day)}
+              onBlur={() => setHover(null)}
+              onClick={() => setHover((h) => (h === d.day ? null : d.day))}
+              className="group flex h-full min-w-[20px] flex-1 items-end justify-center"
+              aria-label={`${fmtDayLong(d.day)}: ${money(d.total, cur)}`}
+            >
+              <motion.span
+                initial={{ height: 0 }}
+                animate={{ height: d.total ? `${Math.max(4, (d.total / max) * 100)}%` : 2 }}
+                transition={{ delay: i * 0.02, duration: 0.5 }}
+                className={cn(
+                  "w-full max-w-[24px] rounded-t-[4px] transition-colors",
+                  !d.total ? "bg-ink-900/5" : hover === d.day ? "bg-[#1b64be]" : d.day === today ? "bg-brand-500" : "bg-[#257de0]"
+                )}
+              />
+            </button>
+          ))}
+        </div>
+        <div className="mt-1.5 flex gap-0.5" style={{ minWidth: days.length * 22 }}>
+          {days.map((d, i) => (
+            <span key={d.day} className={cn("min-w-[20px] flex-1 text-center text-[10px] font-semibold", d.day === today ? "text-brand-600" : "text-ink-300")}>
+              {i === 0 || i === days.length - 1 || d.day === today || days.length <= 10 || i % Math.ceil(days.length / 8) === 0 ? Number(d.day.slice(8)) : ""}
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------ Categorías ------------------------------ */
+
+function CategoryList({ byCat, total, cur, filter, onFilter }: { byCat: { c: ExpenseCategory; total: number; n: number }[]; total: number; cur: string; filter: ExpenseCategory | null; onFilter: (c: ExpenseCategory | null) => void }) {
+  return (
+    <div className="card flex flex-col p-5">
+      <p className="flex items-center gap-1.5 text-sm font-bold text-ink-500">
+        <PieChart className="h-4 w-4" /> ¿En qué se va?
+      </p>
+      <div className="mt-3 flex flex-col gap-1">
+        {byCat.map((x, i) => {
+          const c = EXPENSE_CATEGORIES[x.c];
+          const pct = total ? x.total / total : 0;
+          const on = filter === x.c;
+          return (
+            <button
+              key={x.c}
+              onClick={() => onFilter(on ? null : x.c)}
+              className={cn("flex items-center gap-3 rounded-2xl p-2 text-left transition", on ? "bg-sand-100 ring-1 ring-ink-900/10" : "hover:bg-sand-50", filter && !on ? "opacity-50" : "")}
+            >
+              <IconTile icon={c.icon} color={c.color} size="md" />
+              <span className="min-w-0 flex-1">
+                <span className="flex items-baseline justify-between gap-2">
+                  <span className="truncate text-sm font-bold text-ink-800">{c.label}</span>
+                  <span className="shrink-0 font-display text-sm font-bold text-ink-900">{money(x.total, cur)}</span>
+                </span>
+                <span className="mt-1.5 flex items-center gap-2">
+                  <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-ink-900/5">
+                    <motion.span className="block h-full rounded-full" style={{ background: c.color }} initial={{ width: 0 }} animate={{ width: `${pct * 100}%` }} transition={{ delay: i * 0.05, duration: 0.6 }} />
+                  </span>
+                  <span className="w-16 shrink-0 text-right text-[11px] font-semibold text-ink-400">
+                    {Math.round(pct * 100)}% · {x.n}
+                  </span>
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------ Vista ------------------------------ */
+
 export function ExpensesView() {
   const { data, canEdit, me } = useTrip();
   const ed = useEditor<Expense>();
-  const currencies = Array.from(new Set(data.expenses.map((e) => e.currency)));
-  const [cur, setCur] = useState<string>(currencies.includes(data.trip.currency) ? data.trip.currency : (currencies[0] ?? data.trip.currency));
+  const today = todayISO();
+  const base = data.trip.currency;
+  const currencies = useMemo(() => Array.from(new Set(data.expenses.map((e) => e.currency))), [data.expenses]);
+  const multi = currencies.length > 1 || (currencies.length === 1 && currencies[0] !== base);
+  const rates = useRates(base, multi);
+  const [picked, setPicked] = useState<string | null>(null);
+  // Con varias monedas, por defecto todo junto en la moneda del viaje (si hay tipo de cambio)
+  const cur = picked ?? (multi && rates ? ALL : currencies.includes(base) ? base : (currencies[0] ?? base));
+  const viewCur = cur === ALL ? base : cur;
+  const [filter, setFilter] = useState<ExpenseCategory | null>(null);
+  const [query, setQuery] = useState("");
+
+  const rows: Row[] = useMemo(() => {
+    if (cur !== ALL) return data.expenses.filter((e) => e.currency === cur).map((e) => ({ ...e, value: e.amount }));
+    return data.expenses.flatMap((e) => {
+      const v = convert(e.amount, e.currency, base, rates);
+      return v == null ? [] : [{ ...e, value: v }];
+    });
+  }, [data.expenses, cur, base, rates]);
+  const missing = cur === ALL ? data.expenses.length - rows.length : 0;
 
   const stats = useMemo(() => {
-    const list = data.expenses.filter((e) => e.currency === cur);
-    const total = list.reduce((s, e) => s + e.amount, 0);
-    const byCat = (Object.keys(EXPENSE_CATEGORIES) as ExpenseCategory[])
-      .map((c) => ({ c, total: list.filter((e) => e.category === c).reduce((s, e) => s + e.amount, 0) }))
+    const total = rows.reduce((s, e) => s + e.value, 0);
+    const byCat = CAT_KEYS.map((c) => {
+      const list = rows.filter((e) => e.category === c);
+      return { c, total: list.reduce((s, e) => s + e.value, 0), n: list.length };
+    })
       .filter((x) => x.total > 0)
       .sort((a, b) => b.total - a.total);
     // Balance de gastos compartidos (partes iguales)
     const n = data.members.length;
     const paid = new Map<number, number>(data.members.map((m) => [m.id, 0]));
     let sharedTotal = 0;
-    for (const e of list) {
+    for (const e of rows) {
       if (!e.shared || n < 2) continue;
-      sharedTotal += e.amount;
-      if (e.paid_by != null) paid.set(e.paid_by, (paid.get(e.paid_by) ?? 0) + e.amount);
+      sharedTotal += e.value;
+      if (e.paid_by != null) paid.set(e.paid_by, (paid.get(e.paid_by) ?? 0) + e.value);
     }
     const share = n ? sharedTotal / n : 0;
     const net = data.members.map((m) => ({ m, net: (paid.get(m.id) ?? 0) - share }));
     const debtor = net.filter((x) => x.net < -0.005).sort((a, b) => a.net - b.net)[0];
     const creditor = net.filter((x) => x.net > 0.005).sort((a, b) => b.net - a.net)[0];
-    const perPerson = data.members.map((m) => ({ m, total: list.filter((e) => e.paid_by === m.id).reduce((s, e) => s + e.amount, 0) }));
-    return { list, total, byCat, debtor, creditor, perPerson };
-  }, [data.expenses, data.members, cur]);
+    const perPerson = data.members.map((m) => ({ m, total: rows.filter((e) => e.paid_by === m.id).reduce((s, e) => s + e.value, 0) }));
+    const todayTotal = rows.filter((e) => e.spent_on === today).reduce((s, e) => s + e.value, 0);
+    return { total, byCat, debtor, creditor, perPerson, share, sharedTotal, todayTotal };
+  }, [rows, data.members, today]);
+
+  // Días del viaje (o con gastos) para la gráfica
+  const daily = useMemo(() => {
+    const dated = rows.filter((e) => e.spent_on);
+    if (!dated.length) return [];
+    const set = new Set<string>(dated.map((e) => e.spent_on!));
+    if (data.trip.start_date) {
+      const end = data.trip.end_date ?? data.trip.start_date;
+      eachDay(data.trip.start_date, end < today ? end : today < data.trip.start_date ? data.trip.start_date : today).forEach((d) => set.add(d));
+    }
+    const sorted = Array.from(set).sort();
+    const days = sorted.length > 1 ? eachDay(sorted[0], sorted[sorted.length - 1]) : sorted;
+    return days.slice(-45).map((day) => ({ day, total: dated.filter((e) => e.spent_on === day).reduce((s, e) => s + e.value, 0) }));
+  }, [rows, data.trip.start_date, data.trip.end_date, today]);
+
+  const phase = tripPhase(data.trip.start_date, data.trip.end_date, today);
+  const daysSoFar = phase.phase === "ongoing" ? phase.dayNumber : phase.phase === "past" ? phase.totalDays : daily.filter((d) => d.total).length;
+  const perDay = daysSoFar ? stats.total / daysSoFar : 0;
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return rows.filter((e) => (!filter || e.category === filter) && (!q || e.title.toLowerCase().includes(q) || (e.notes ?? "").toLowerCase().includes(q)));
+  }, [rows, filter, query]);
 
   const grouped = useMemo(() => {
-    const g = new Map<string, Expense[]>();
-    for (const e of stats.list) {
+    const g = new Map<string, Row[]>();
+    for (const e of [...visible].sort((a, b) => (b.spent_on ?? "").localeCompare(a.spent_on ?? "") || b.id - a.id)) {
       const k = e.spent_on ?? "sin-fecha";
       g.set(k, [...(g.get(k) ?? []), e]);
     }
     return Array.from(g.entries());
-  }, [stats.list]);
+  }, [visible]);
+
+  const dayNumber = (d: string) => (data.trip.start_date && d >= data.trip.start_date && d <= (data.trip.end_date ?? data.trip.start_date) ? diffDays(data.trip.start_date, d) + 1 : null);
+  const dayLabel = (d: string) => (d === today ? "Hoy" : d === addDays(today, -1) ? "Ayer" : fmtDayLong(d));
 
   return (
     <div>
       <SectionHeader
         title="Gastos"
-        subtitle="Lleva la cuenta y quién le debe a quién"
+        subtitle={data.expenses.length ? `${data.expenses.length} ${data.expenses.length === 1 ? "gasto" : "gastos"}${currencies.length > 1 ? ` en ${currencies.length} monedas` : ""}` : "Lleva la cuenta y quién le debe a quién"}
         action={
           canEdit ? (
-            <Button onClick={() => ed.openNew()}>
+            <Button onClick={() => ed.openNew()} className="hidden sm:inline-flex">
               <Plus className="h-4.5 w-4.5" /> Gasto
             </Button>
           ) : null
@@ -70,7 +242,7 @@ export function ExpensesView() {
         <EmptyState
           icon={Wallet}
           title="Sin gastos registrados"
-          text="Anota cada gasto, en la moneda que sea. Si viajan dos, calculamos automáticamente quién le debe a quién."
+          text="Anota cada gasto, en la moneda que sea. Te mostramos el total, cuánto gastan por día y, si viajan dos, quién le debe a quién."
           action={
             canEdit ? (
               <Button onClick={() => ed.openNew()}>
@@ -81,29 +253,58 @@ export function ExpensesView() {
         />
       ) : (
         <div className="flex flex-col gap-5">
-          {currencies.length > 1 ? (
-            <div className="flex flex-wrap gap-1.5">
+          {/* Moneda */}
+          {multi ? (
+            <div className="no-scrollbar -mx-4 flex items-center gap-1.5 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+              {rates ? (
+                <button
+                  onClick={() => setPicked(ALL)}
+                  className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-bold transition", cur === ALL ? "bg-ink-900 text-white" : "bg-white text-ink-500 ring-1 ring-ink-900/5")}
+                >
+                  <ArrowRightLeft className="h-3.5 w-3.5" /> Todo en {base}
+                </button>
+              ) : null}
               {currencies.map((c) => (
-                <button key={c} onClick={() => setCur(c)} className={cn("rounded-full px-3.5 py-1.5 text-sm font-bold transition", c === cur ? "bg-ink-900 text-white" : "bg-white text-ink-500 ring-1 ring-ink-900/5")}>
-                  {c}
+                <button key={c} onClick={() => setPicked(c)} className={cn("shrink-0 rounded-full px-3.5 py-1.5 text-sm font-bold transition", c === cur ? "bg-ink-900 text-white" : "bg-white text-ink-500 ring-1 ring-ink-900/5")}>
+                  Solo {c}
                 </button>
               ))}
             </div>
           ) : null}
 
-          <div className="grid gap-4 md:grid-cols-[1.2fr_1fr]">
-            <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="rounded-[28px] bg-ink-900 p-6 text-white shadow-lift">
-              <p className="text-sm font-semibold text-white/60">Total gastado</p>
-              <p className="mt-1 font-display text-4xl font-bold sm:text-5xl">{money(stats.total, cur)}</p>
-              <p className="mt-1 text-sm text-white/50">{stats.list.length} gastos</p>
+          {/* Resumen */}
+          <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
+            <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="relative overflow-hidden rounded-[28px] bg-ink-900 p-6 text-white shadow-lift">
+              <Wallet className="absolute -right-6 -top-6 h-36 w-36 text-white/5" strokeWidth={1.2} />
+              <div className="relative flex items-start justify-between gap-3">
+                <p className="text-sm font-semibold text-white/60">{cur === ALL ? `Total gastado (aprox. en ${base})` : "Total gastado"}</p>
+                {phase.phase === "ongoing" ? (
+                  <span className="shrink-0 rounded-full bg-white/10 px-2.5 py-1 text-xs font-bold">Hoy {money(stats.todayTotal, viewCur, true)}</span>
+                ) : null}
+              </div>
+              <p className="relative mt-1 font-display text-4xl font-bold sm:text-5xl">
+                {cur === ALL ? "≈ " : ""}
+                {money(stats.total, viewCur)}
+              </p>
+              <div className="relative mt-3 grid grid-cols-2 gap-2 sm:max-w-sm">
+                <div className="rounded-2xl bg-white/10 px-3 py-2">
+                  <p className="text-[11px] font-semibold text-white/60">Por día</p>
+                  <p className="font-display text-lg font-bold">{perDay ? money(perDay, viewCur, true) : "—"}</p>
+                </div>
+                <div className="rounded-2xl bg-white/10 px-3 py-2">
+                  <p className="text-[11px] font-semibold text-white/60">{data.members.length > 1 ? "Por persona" : "Gastos"}</p>
+                  <p className="font-display text-lg font-bold">{data.members.length > 1 ? money(stats.total / data.members.length, viewCur, true) : rows.length}</p>
+                </div>
+              </div>
               {stats.byCat.length ? (
                 <>
-                  <div className="mt-5 flex h-3 overflow-hidden rounded-full bg-white/10">
+                  {/* Barra apilada con 2 px de separación entre categorías */}
+                  <div className="relative mt-5 flex h-3 gap-[2px] overflow-hidden rounded-full">
                     {stats.byCat.map((x, i) => (
-                      <motion.div key={x.c} initial={{ width: 0 }} animate={{ width: `${(x.total / stats.total) * 100}%` }} transition={{ delay: i * 0.08, duration: 0.6 }} style={{ background: EXPENSE_CATEGORIES[x.c].color }} />
+                      <motion.div key={x.c} initial={{ width: 0 }} animate={{ width: `${(x.total / stats.total) * 100}%` }} transition={{ delay: i * 0.08, duration: 0.6 }} style={{ background: EXPENSE_CATEGORIES[x.c].color }} title={EXPENSE_CATEGORIES[x.c].label} />
                     ))}
                   </div>
-                  <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5">
+                  <div className="relative mt-3 flex flex-wrap gap-x-4 gap-y-1.5">
                     {stats.byCat.map((x) => (
                       <span key={x.c} className="flex items-center gap-1.5 text-xs font-semibold text-white/80">
                         <span className="h-2 w-2 rounded-full" style={{ background: EXPENSE_CATEGORIES[x.c].color }} />
@@ -113,17 +314,20 @@ export function ExpensesView() {
                   </div>
                 </>
               ) : null}
+              {missing ? <p className="relative mt-3 text-xs text-amber-300">{missing} gasto(s) sin tipo de cambio no se incluyen.</p> : null}
             </motion.div>
 
             {data.members.length > 1 ? (
-              <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05 }} className="card flex flex-col p-6">
-                <p className="text-sm font-bold text-ink-500">Cuentas claras</p>
+              <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05 }} className="card flex flex-col p-5">
+                <p className="flex items-center gap-1.5 text-sm font-bold text-ink-500">
+                  <HandCoins className="h-4 w-4" /> Cuentas claras
+                </p>
                 {stats.debtor && stats.creditor ? (
                   <div className="my-auto py-4">
                     <div className="flex items-center justify-center gap-3">
                       <Avatar name={stats.debtor.m.name} color={stats.debtor.m.color} size="lg" />
                       <div className="flex flex-col items-center">
-                        <span className="font-display text-xl font-bold text-ink-900">{money(Math.min(-stats.debtor.net, stats.creditor.net), cur)}</span>
+                        <span className="font-display text-xl font-bold text-ink-900">{money(Math.min(-stats.debtor.net, stats.creditor.net), viewCur)}</span>
                         <ArrowRight className="h-5 w-5 text-brand-500" />
                       </div>
                       <Avatar name={stats.creditor.m.name} color={stats.creditor.m.color} size="lg" />
@@ -136,49 +340,134 @@ export function ExpensesView() {
                 ) : (
                   <p className="my-auto py-6 text-center text-sm font-semibold text-emerald-600">¡Están a mano!</p>
                 )}
-                <div className="mt-auto flex flex-col gap-1.5 border-t border-ink-900/5 pt-3">
+                <div className="mt-auto flex flex-col gap-2 border-t border-ink-900/5 pt-3">
                   {stats.perPerson.map((p) => (
-                    <div key={p.m.id} className="flex items-center justify-between text-sm">
-                      <span className="flex items-center gap-2 font-semibold text-ink-700">
-                        <Avatar name={p.m.name} color={p.m.color} size="xs" /> {p.m.id === me.id ? "Tú pagaste" : `${firstName(p.m.name)} pagó`}
+                    <div key={p.m.id} className="flex items-center gap-2 text-sm">
+                      <Avatar name={p.m.name} color={p.m.color} size="xs" />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex justify-between gap-2">
+                          <span className="truncate font-semibold text-ink-700">{p.m.id === me.id ? "Tú pagaste" : `${firstName(p.m.name)} pagó`}</span>
+                          <span className="shrink-0 font-bold text-ink-900">{money(p.total, viewCur)}</span>
+                        </span>
+                        <span className="mt-1 block h-1 overflow-hidden rounded-full bg-ink-900/5">
+                          <span className="block h-full rounded-full" style={{ width: `${stats.total ? (p.total / stats.total) * 100 : 0}%`, background: p.m.color }} />
+                        </span>
                       </span>
-                      <span className="font-bold text-ink-900">{money(p.total, cur)}</span>
                     </div>
                   ))}
+                  {stats.sharedTotal ? (
+                    <p className="flex items-center gap-1.5 pt-1 text-xs text-ink-400">
+                      <Users className="h-3.5 w-3.5" /> Compartido: {money(stats.sharedTotal, viewCur)} · a cada quien {money(stats.share, viewCur)}
+                    </p>
+                  ) : null}
                 </div>
               </motion.div>
+            ) : stats.byCat.length ? (
+              <CategoryList byCat={stats.byCat} total={stats.total} cur={viewCur} filter={filter} onFilter={setFilter} />
             ) : null}
           </div>
 
-          <div className="flex flex-col gap-4">
-            {grouped.map(([day, list]) => (
-              <section key={day}>
-                <div className="mb-2 flex items-center justify-between px-1">
-                  <h3 className="text-sm font-bold text-ink-500">{day === "sin-fecha" ? "Sin fecha" : fmtDayLong(day)}</h3>
-                  <span className="text-xs font-bold text-ink-400">{money(list.reduce((s, e) => s + e.amount, 0), cur)}</span>
-                </div>
-                <div className="card divide-y divide-ink-900/5 overflow-hidden">
-                  {list.map((e) => {
-                    const c = EXPENSE_CATEGORIES[e.category] ?? EXPENSE_CATEGORIES.other;
-                    const payer = data.members.find((m) => m.id === e.paid_by);
-                    return (
-                      <button key={e.id} onClick={() => canEdit && ed.openEdit(e)} className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-sand-50">
-                        <IconTile icon={c.icon} color={c.color} />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[15px] font-semibold text-ink-800">{e.title}</span>
-                          <span className="block truncate text-xs text-ink-400">
-                            {payer ? (payer.id === me.id ? "Pagaste tú" : `Pagó ${firstName(payer.name)}`) : ""}
-                            {e.shared && data.members.length > 1 ? " · compartido" : data.members.length > 1 ? " · personal" : ""}
+          {/* Registro rápido por categoría */}
+          {canEdit ? (
+            <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0">
+              {CAT_KEYS.map((k) => {
+                const c = EXPENSE_CATEGORIES[k];
+                return (
+                  <motion.button
+                    key={k}
+                    whileTap={{ scale: 0.94 }}
+                    onClick={() => ed.openNew({ category: k })}
+                    className="flex shrink-0 items-center gap-2 rounded-2xl bg-white py-2 pl-2 pr-3.5 text-sm font-semibold text-ink-700 shadow-soft ring-1 ring-ink-900/5 transition hover:ring-ink-900/15"
+                  >
+                    <IconTile icon={c.icon} color={c.color} size="sm" />
+                    {c.label}
+                    <Plus className="h-3.5 w-3.5 text-ink-300" />
+                  </motion.button>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {/* Categorías + días */}
+          {data.members.length > 1 || daily.length > 1 ? (
+            <div className="grid gap-4 lg:grid-cols-2">
+              {data.members.length > 1 && stats.byCat.length ? <CategoryList byCat={stats.byCat} total={stats.total} cur={viewCur} filter={filter} onFilter={setFilter} /> : null}
+              {daily.length > 1 ? <DailyChart days={daily} cur={viewCur} today={today} /> : null}
+            </div>
+          ) : null}
+
+          {/* Lista */}
+          <section className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-0 flex-1">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-300" />
+                <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar gasto…" className="h-11 w-full rounded-2xl bg-white pl-10 pr-9 text-sm shadow-soft ring-1 ring-ink-900/5 outline-none placeholder:text-ink-300 focus:ring-2 focus:ring-brand-300" />
+                {query ? (
+                  <button onClick={() => setQuery("")} className="absolute right-2 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full text-ink-400 hover:bg-ink-900/5" aria-label="Borrar búsqueda">
+                    <X className="h-4 w-4" />
+                  </button>
+                ) : null}
+              </div>
+              {filter ? (
+                <button onClick={() => setFilter(null)} className="inline-flex h-11 shrink-0 items-center gap-2 rounded-2xl bg-ink-900 px-3.5 text-sm font-bold text-white">
+                  {(() => {
+                    const C = EXPENSE_CATEGORIES[filter].icon;
+                    return <C className="h-4 w-4" />;
+                  })()}
+                  {EXPENSE_CATEGORIES[filter].label}
+                  <X className="h-3.5 w-3.5 opacity-70" />
+                </button>
+              ) : null}
+            </div>
+            {filter || query ? (
+              <p className="px-1 text-xs font-semibold text-ink-400">
+                {visible.length} {visible.length === 1 ? "gasto" : "gastos"} · {money(visible.reduce((s, e) => s + e.value, 0), viewCur)}
+              </p>
+            ) : null}
+
+            {grouped.length ? (
+              grouped.map(([day, list]) => (
+                <section key={day}>
+                  <div className="mb-2 flex items-end justify-between gap-2 px-1">
+                    <h3 className="text-sm font-bold text-ink-700">
+                      {day === "sin-fecha" ? "Sin fecha" : dayLabel(day)}
+                      {day !== "sin-fecha" && dayNumber(day) ? <span className="ml-2 text-xs font-semibold text-ink-400">Día {dayNumber(day)}</span> : null}
+                    </h3>
+                    <span className="text-xs font-bold text-ink-500">{money(list.reduce((s, e) => s + e.value, 0), viewCur)}</span>
+                  </div>
+                  <div className="card divide-y divide-ink-900/5 overflow-hidden">
+                    {list.map((e) => {
+                      const c = EXPENSE_CATEGORIES[e.category] ?? EXPENSE_CATEGORIES.other;
+                      const payer = data.members.find((m) => m.id === e.paid_by);
+                      const converted = cur === ALL && e.currency !== base;
+                      return (
+                        <motion.button layout key={e.id} onClick={() => canEdit && ed.openEdit(e)} className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-sand-50">
+                          <IconTile icon={c.icon} color={c.color} />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[15px] font-semibold text-ink-800">{e.title}</span>
+                            <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-ink-400">
+                              {payer && data.members.length > 1 ? <Avatar name={payer.name} color={payer.color} size="xs" /> : null}
+                              <span className="truncate">
+                                {c.label}
+                                {payer && data.members.length > 1 ? ` · ${payer.id === me.id ? "pagaste tú" : `pagó ${firstName(payer.name)}`}` : ""}
+                                {data.members.length > 1 ? (e.shared ? " · compartido" : " · personal") : ""}
+                              </span>
+                            </span>
                           </span>
-                        </span>
-                        <span className="shrink-0 font-display text-base font-bold text-ink-900">{money(e.amount, e.currency)}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-            ))}
-          </div>
+                          <span className="shrink-0 text-right">
+                            <span className="block font-display text-base font-bold text-ink-900">{money(e.amount, e.currency)}</span>
+                            {converted ? <span className="block text-[11px] font-semibold text-ink-400">≈ {money(e.value, base)}</span> : null}
+                          </span>
+                        </motion.button>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))
+            ) : (
+              <p className="rounded-2xl bg-sand-100 px-4 py-6 text-center text-sm text-ink-400">Ningún gasto coincide.</p>
+            )}
+          </section>
         </div>
       )}
 

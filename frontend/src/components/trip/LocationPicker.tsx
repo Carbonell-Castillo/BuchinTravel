@@ -1,9 +1,10 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
-import { LocateFixed, type LucideIcon, MapPin, Search, X } from "lucide-react";
+import { LocateFixed, type LucideIcon, MapPin, MapPinned, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { parseCoords } from "@/lib/format";
+import { isMapsLink, resolveMapsLink } from "@/lib/maps";
 import { Field } from "@/components/ui/Field";
 import { Spinner } from "@/components/ui/Spinner";
 import { useDebounced } from "@/components/ui/hooks";
@@ -36,6 +37,7 @@ export function LocationPicker({
   icon,
   color,
   placeholderQuery,
+  onName,
 }: {
   value: LocationValue;
   onChange: (v: LocationValue) => void;
@@ -45,18 +47,21 @@ export function LocationPicker({
   icon?: LucideIcon;
   color?: string;
   placeholderQuery?: string;
+  /** Nombre del lugar cuando se pega un enlace de Google Maps */
+  onName?: (name: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<NominatimResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [locating, setLocating] = useState(false);
   const [showMap, setShowMap] = useState(value.lat != null);
+  const [fromLink, setFromLink] = useState<"loading" | "ok" | "fail" | null>(null);
   const debounced = useDebounced(query, 650);
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const q = debounced.trim();
-    if (q.length < 3 || parseCoords(q)) {
+    if (q.length < 3 || parseCoords(q) || isMapsLink(q)) {
       queueMicrotask(() => setResults([]));
       return;
     }
@@ -76,6 +81,22 @@ export function LocationPicker({
 
   const onQuery = (q: string) => {
     setQuery(q);
+    setFromLink(null);
+    if (isMapsLink(q)) {
+      setFromLink("loading");
+      resolveMapsLink(q).then((m) => {
+        if (!m || m.lat == null) {
+          setFromLink("fail");
+          return;
+        }
+        onChange({ address: m.address ?? value.address, lat: m.lat, lng: m.lng });
+        if (m.name) onName?.(m.name);
+        setQuery("");
+        setShowMap(true);
+        setFromLink("ok");
+      });
+      return;
+    }
     const c = parseCoords(q);
     if (c) {
       onChange({ ...value, lat: c.lat, lng: c.lng });
@@ -107,7 +128,7 @@ export function LocationPicker({
   const has = value.lat != null && value.lng != null;
 
   return (
-    <Field label={label} hint="Busca, pega un enlace de Google Maps o coordenadas, o toca el mapa.">
+    <Field label={label} hint="Busca, pega un enlace de Google Maps (también los cortos del teléfono) o coordenadas, o toca el mapa.">
       <div className="flex flex-col gap-2">
         <div className="relative">
           <Search className="pointer-events-none absolute left-4 top-1/2 h-4.5 w-4.5 -translate-y-1/2 text-ink-300" />
@@ -124,7 +145,7 @@ export function LocationPicker({
             }}
           />
           <div className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
-            {searching ? <Spinner className="h-4 w-4 text-ink-300" /> : null}
+            {searching || fromLink === "loading" ? <Spinner className="h-4 w-4 text-ink-300" /> : null}
             {placeholderQuery && !query ? (
               <button type="button" onClick={() => onQuery(placeholderQuery)} className="rounded-lg px-2 py-1 text-xs font-semibold text-brand-600 hover:bg-brand-50">
                 Buscar
@@ -157,6 +178,14 @@ export function LocationPicker({
             ) : null}
           </AnimatePresence>
         </div>
+
+        {fromLink === "ok" ? (
+          <p className="flex items-center gap-1.5 px-1 text-xs font-semibold text-emerald-700">
+            <MapPinned className="h-3.5 w-3.5" /> Ubicación tomada del enlace de mapas
+          </p>
+        ) : fromLink === "fail" ? (
+          <p className="px-1 text-xs font-semibold text-amber-700">No pudimos leer ese enlace. Busca el nombre o toca el mapa.</p>
+        ) : null}
 
         <input className="field" value={value.address} onChange={(e) => onChange({ ...value, address: e.target.value })} placeholder="Dirección (se muestra en las tarjetas)" />
 

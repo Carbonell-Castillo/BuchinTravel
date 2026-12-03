@@ -6,7 +6,7 @@
  *   POST ai.php?action=share      {share}
  *   POST ai.php?action=delete_key
  *   POST ai.php?action=chat       {trip_id, today, messages:[{role, content}]}
- *   POST ai.php?action=extract    {trip_id, document_id}   → datos de un boleto/reserva
+ *   POST ai.php?action=extract    {trip_id, document_id | document_ids[]}   → datos de boletos/reservas (hasta 8 archivos)
  *   POST ai.php?action=place_info {trip_id, activity_id? | place_id?, today}
  */
 declare(strict_types=1);
@@ -220,21 +220,46 @@ if ($action === 'extract') {
     $tripId = body_int($b, 'trip_id');
     require_trip_role($tripId, $user, 'editor');
     $key = ai_require_key($uid, $tripId)['key'];
-    $doc = q_one('SELECT * FROM documents WHERE id = ? AND trip_id = ?', [body_int($b, 'document_id'), $tripId])
-        ?? fail('El documento no existe', 404);
+    // Uno o varios archivos (p. ej. varias capturas del mismo viaje)
+    $ids = isset($b['document_ids']) && is_array($b['document_ids'])
+        ? array_values(array_unique(array_map('intval', $b['document_ids'])))
+        : [body_int($b, 'document_id')];
+    $ids = array_values(array_filter($ids, static fn ($i) => $i > 0));
+    if (!$ids) {
+        fail('Elige al menos un archivo', 422);
+    }
+    if (count($ids) > 8) {
+        fail('Puedes leer hasta 8 archivos a la vez', 422);
+    }
+    $docs = [];
+    foreach ($ids as $id) {
+        $docs[] = q_one('SELECT * FROM documents WHERE id = ? AND trip_id = ?', [$id, $tripId]) ?? fail('El documento no existe', 404);
+    }
 
-    $path = rtrim((string) config('storage_path'), '/\\') . "/uploads/{$tripId}/{$doc['stored_name']}";
-    if (!is_file($path)) {
-        fail('El archivo ya no está en el servidor', 404);
+    $blocks = [];
+    $bytes = 0;
+    foreach ($docs as $i => $doc) {
+        $path = rtrim((string) config('storage_path'), '/\\') . "/uploads/{$tripId}/{$doc['stored_name']}";
+        if (!is_file($path)) {
+            fail("El archivo «{$doc['original_name']}» ya no está en el servidor", 404);
+        }
+        $bytes += filesize($path);
+        if ($bytes > 24 * 1024 * 1024) {
+            fail('Los archivos juntos pesan demasiado para leerlos de una vez (máx. 24 MB). Intenta con menos.', 413);
+        }
+        $data = base64_encode((string) file_get_contents($path));
+        if ($doc['mime'] === 'application/pdf') {
+            $block = ['type' => 'document', 'source' => ['type' => 'base64', 'mediaType' => 'application/pdf', 'data' => $data]];
+        } elseif (in_array($doc['mime'], ['image/jpeg', 'image/png', 'image/gif', 'image/webp'], true)) {
+            $block = ['type' => 'image', 'source' => ['type' => 'base64', 'mediaType' => $doc['mime'], 'data' => $data]];
+        } else {
+            fail("Claude puede leer PDF y fotos JPG, PNG o WEBP. «{$doc['original_name']}» no se puede leer (convierte la foto HEIC a JPG).", 415);
+        }
+        $n = $i + 1;
+        $blocks[] = ['type' => 'text', 'text' => "Archivo {$n}: «{$doc['original_name']}»"];
+        $blocks[] = $block;
     }
-    $data = base64_encode((string) file_get_contents($path));
-    if ($doc['mime'] === 'application/pdf') {
-        $block = ['type' => 'document', 'source' => ['type' => 'base64', 'mediaType' => 'application/pdf', 'data' => $data]];
-    } elseif (in_array($doc['mime'], ['image/jpeg', 'image/png', 'image/gif', 'image/webp'], true)) {
-        $block = ['type' => 'image', 'source' => ['type' => 'base64', 'mediaType' => $doc['mime'], 'data' => $data]];
-    } else {
-        fail('Claude puede leer PDF y fotos JPG, PNG o WEBP. Este formato no se puede leer (convierte la foto HEIC a JPG).', 415);
-    }
+    $multi = count($docs) > 1;
 
     $str = ['type' => 'string'];
     $obj = static fn (array $props) => [
@@ -251,6 +276,7 @@ if ($action === 'extract') {
         'arrive_at' => ['type' => 'string', 'description' => 'YYYY-MM-DDTHH:MM hora local de llegada o vacío'],
         'terminal' => $str, 'gate' => $str, 'seats' => $str, 'booking_ref' => $str, 'baggage' => $str,
         'notes' => ['type' => 'string', 'description' => 'Pasajeros, clase, escalas u otros datos útiles'],
+        'file' => ['type' => 'integer', 'description' => 'Número del archivo de donde sale (1 si solo hay uno)'],
     ]);
     $lodging = $obj([
         'name' => $str, 'address' => $str,
@@ -260,6 +286,7 @@ if ($action === 'extract') {
         'cost' => ['type' => 'string', 'description' => 'Total como número sin símbolo, o vacío'],
         'currency' => ['type' => 'string', 'description' => 'Código ISO de 3 letras o vacío'],
         'notes' => $str,
+        'file' => ['type' => 'integer', 'description' => 'Número del archivo de donde sale (1 si solo hay uno)'],
     ]);
     $entry = $obj([
         'title' => ['type' => 'string', 'description' => 'Nombre del lugar o evento de la entrada'],
@@ -268,6 +295,7 @@ if ($action === 'extract') {
         'start_time' => ['type' => 'string', 'description' => 'HH:MM o vacío'],
         'address' => $str,
         'notes' => ['type' => 'string', 'description' => 'Número de boleto, personas, puerta de acceso, etc.'],
+        'file' => ['type' => 'integer', 'description' => 'Número del archivo de donde sale (1 si solo hay uno)'],
     ]);
 
     $msg = ai_create($key, [
@@ -275,8 +303,11 @@ if ($action === 'extract') {
         'messages' => [[
             'role' => 'user',
             'content' => [
-                $block,
-                ['type' => 'text', 'text' => "Este archivo se llama «{$doc['original_name']}» y es parte de un viaje. Extrae los datos de TODOS los vuelos (cada tramo por separado), hospedajes y entradas o boletos a lugares/eventos que contenga. Usa la hora local tal como aparece en el documento. Deja en cadena vacía lo que no aparezca; no inventes datos. En summary describe en una frase en español qué es el documento."],
+                ...$blocks,
+                ['type' => 'text', 'text' => ($multi
+                    ? 'Estos ' . count($docs) . ' archivos (capturas, PDFs o fotos) son parte del mismo viaje. Extrae los datos de TODOS los vuelos (cada tramo por separado), hospedajes y entradas o boletos a lugares/eventos que contengan. Si el mismo vuelo, hospedaje o entrada aparece en varios archivos, inclúyelo UNA sola vez combinando los datos, y en file pon el archivo con más información. En summary describe en una frase en español qué contienen los archivos.'
+                    : 'Este archivo es parte de un viaje. Extrae los datos de TODOS los vuelos (cada tramo por separado), hospedajes y entradas o boletos a lugares/eventos que contenga. En summary describe en una frase en español qué es el documento.')
+                    . ' Usa la hora local tal como aparece. Deja en cadena vacía lo que no aparezca; no inventes datos.'],
             ],
         ]],
         'outputConfig' => [
@@ -294,11 +325,14 @@ if ($action === 'extract') {
     ]);
     $out = ai_json($msg);
     $clean = static fn ($v) => is_string($v) ? trim($v) : '';
+    $docIds = array_map(static fn ($d) => (int) $d['id'], $docs);
+    $src = static fn ($v) => $docIds[max(0, min(count($docIds) - 1, ((int) $v) - 1))];
     $dt = static fn ($v) => preg_match('/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/', (string) $v) ? substr(str_replace(' ', 'T', (string) $v), 0, 16) : null;
 
     json_out([
         'summary' => $clean($out['summary'] ?? ''),
-        'document_id' => (int) $doc['id'],
+        'document_id' => $docIds[0],
+        'document_ids' => $docIds,
         'flights' => array_values(array_filter(array_map(static fn ($f) => [
             'airline' => $clean($f['airline']), 'flight_number' => strtoupper($clean($f['flight_number'])),
             'from_code' => strtoupper(mb_substr($clean($f['from_code']), 0, 8)), 'from_city' => $clean($f['from_city']),
@@ -306,6 +340,7 @@ if ($action === 'extract') {
             'depart_at' => $dt($f['depart_at']), 'arrive_at' => $dt($f['arrive_at']),
             'terminal' => $clean($f['terminal']), 'gate' => $clean($f['gate']), 'seats' => $clean($f['seats']),
             'booking_ref' => strtoupper($clean($f['booking_ref'])), 'baggage' => $clean($f['baggage']), 'notes' => $clean($f['notes']),
+            'document_id' => $src($f['file'] ?? 1),
         ], (array) ($out['flights'] ?? [])), static fn ($f) => $f['from_code'] !== '' || $f['to_code'] !== '')),
         'lodgings' => array_values(array_filter(array_map(static fn ($l) => [
             'name' => $clean($l['name']), 'address' => $clean($l['address']),
@@ -313,12 +348,14 @@ if ($action === 'extract') {
             'confirmation' => $clean($l['confirmation']), 'phone' => $clean($l['phone']),
             'cost' => is_numeric(str_replace(',', '', $clean($l['cost']))) ? (float) str_replace(',', '', $clean($l['cost'])) : null,
             'currency' => strtoupper($clean($l['currency'])), 'notes' => $clean($l['notes']),
+            'document_id' => $src($l['file'] ?? 1),
         ], (array) ($out['lodgings'] ?? [])), static fn ($l) => $l['name'] !== '')),
         'entries' => array_values(array_filter(array_map(static fn ($e) => [
             'title' => $clean($e['title']),
             'category' => in_array($e['category'] ?? '', AI_CATEGORIES, true) ? $e['category'] : 'tour',
             'day' => valid_date($clean($e['day'])), 'start_time' => preg_match('/^\d{1,2}:\d{2}$/', $clean($e['start_time'])) ? $clean($e['start_time']) : null,
             'address' => $clean($e['address']), 'notes' => $clean($e['notes']),
+            'document_id' => $src($e['file'] ?? 1),
         ], (array) ($out['entries'] ?? [])), static fn ($e) => $e['title'] !== '')),
     ]);
 }

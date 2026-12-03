@@ -2,6 +2,7 @@
 
 import { motion } from "motion/react";
 import { Plane, Plus, Sparkles } from "lucide-react";
+import { useEffect } from "react";
 import { parseDateTime } from "@/lib/dates";
 import type { Flight } from "@/lib/types";
 import { EmptyState, itemVariants, listVariants, SectionHeader } from "@/components/ui/Bits";
@@ -15,7 +16,16 @@ import { useAiImport } from "../AiImport";
 import { useTrip } from "../TripContext";
 
 export function FlightsView() {
-  const { data, canEdit } = useTrip();
+  const { data, canEdit, param } = useTrip();
+  const focus = Number(param("flight")) || null;
+
+  // Llegando desde el itinerario (?flight=ID): lleva al boleto y lo resalta
+  useEffect(() => {
+    if (!focus) return;
+    const t = window.setTimeout(() => document.getElementById(`flight-${focus}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 250);
+    return () => window.clearTimeout(t);
+  }, [focus]);
+  const ring = (f: Flight) => (f.id === focus ? "rounded-[30px] ring-4 ring-brand-300 ring-offset-2 ring-offset-sand-100 transition" : "");
   const ed = useEditor<Flight>();
   const ai = useAiImport();
   const now = useNow(60_000);
@@ -69,7 +79,7 @@ export function FlightsView() {
               </h2>
             <motion.div variants={listVariants} initial="hidden" animate="show" className="grid gap-4 md:grid-cols-2">
               {upcoming.map((f) => (
-                <motion.div key={f.id} variants={itemVariants}>
+                <motion.div key={f.id} id={`flight-${f.id}`} variants={itemVariants} className={ring(f)}>
                   <FlightCard flight={f} onEdit={canEdit ? () => ed.openEdit(f) : undefined} />
                 </motion.div>
               ))}
@@ -83,7 +93,9 @@ export function FlightsView() {
               </h2>
               <div className="grid gap-4 md:grid-cols-2">
                 {past.map((f) => (
-                  <FlightCard key={f.id} flight={f} onEdit={canEdit ? () => ed.openEdit(f) : undefined} />
+                  <div key={f.id} id={`flight-${f.id}`} className={ring(f)}>
+                    <FlightCard flight={f} onEdit={canEdit ? () => ed.openEdit(f) : undefined} />
+                  </div>
                 ))}
               </div>
             </section>

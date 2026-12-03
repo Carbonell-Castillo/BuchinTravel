@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "motion/react";
-import { BedDouble, LocateFixed, Navigation, Phone, Plus, Sparkles } from "lucide-react";
+import { BedDouble, Link2, LocateFixed, Navigation, Phone, Plus, Sparkles } from "lucide-react";
 import { nights } from "@/lib/dates";
 import { money } from "@/lib/format";
 import type { Lodging } from "@/lib/types";
@@ -12,7 +12,9 @@ import { useGeo } from "../Geo";
 import { datePart, fmtDate, todayISO, tripPhase } from "@/lib/dates";
 import { countryName } from "@/lib/countries";
 import { distanceM, fmtDistance, fmtWalk } from "@/lib/geo";
-import { lodgingOn } from "@/lib/trip";
+import { destinationOn, lodgingOn } from "@/lib/trip";
+import { parseBookingLink } from "@/lib/booking";
+import { useToast } from "@/components/ui/Toast";
 import { directionsUrl } from "@/lib/format";
 import { buttonClass } from "@/components/ui/Button";
 import { LodgingForm } from "../forms";
@@ -144,6 +146,31 @@ export function LodgingView() {
   const { data, canEdit } = useTrip();
   const ed = useEditor<Lodging>();
   const ai = useAiImport();
+  const toast = useToast();
+
+  /** "Pegar enlace": lee el portapapeles y abre el formulario ya lleno */
+  const fromLink = async () => {
+    let text = "";
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      /* sin permiso: se abre el formulario para pegarlo ahí */
+    }
+    const b = text ? parseBookingLink(text) : null;
+    if (!b) {
+      if (text) toast.info("No encontramos un enlace en el portapapeles, pégalo en el formulario");
+      ed.openNew();
+      return;
+    }
+    const dest = b.checkIn ? destinationOn(data, b.checkIn) : undefined;
+    ed.openNew({
+      url: b.url,
+      name: b.name ?? "",
+      check_in: b.checkIn ? `${b.checkIn} 15:00` : null,
+      check_out: b.checkOut ? `${b.checkOut} 11:00` : null,
+      destination_id: dest?.id ?? null,
+    });
+  };
   const totalNights = data.lodgings.reduce((s, l) => s + (nights(l.check_in, l.check_out) ?? 0), 0);
   const totalCost = data.lodgings.reduce((s, l) => s + (l.cost ?? 0), 0);
 
@@ -159,6 +186,9 @@ export function LodgingView() {
         action={
           canEdit ? (
             <>
+              <Button variant="secondary" onClick={fromLink}>
+                <Link2 className="h-4 w-4 text-brand-500" /> Pegar enlace
+              </Button>
               <Button variant="secondary" onClick={() => ai.pick("lodging")}>
                 <Sparkles className="h-4 w-4 text-brand-500" /> Desde reserva
               </Button>
@@ -176,9 +206,14 @@ export function LodgingView() {
           text="Agrega cada hotel o Airbnb con check-in, check-out, dirección y confirmación. Aparecerá en el mapa y en cada día del itinerario."
           action={
             canEdit ? (
-              <Button onClick={() => ed.openNew()}>
-                <Plus className="h-4.5 w-4.5" /> Agregar hospedaje
-              </Button>
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button onClick={fromLink}>
+                  <Link2 className="h-4.5 w-4.5" /> Pegar enlace de Airbnb o Booking
+                </Button>
+                <Button variant="secondary" onClick={() => ed.openNew()}>
+                  <Plus className="h-4.5 w-4.5" /> A mano
+                </Button>
+              </div>
             ) : null
           }
         />

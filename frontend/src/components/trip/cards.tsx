@@ -11,6 +11,7 @@ import { countryName } from "@/lib/countries";
 import { CATEGORIES } from "@/lib/theme";
 import { activityAddress, activityCoords, activityDocs, docsFor } from "@/lib/trip";
 import { cn, directionsUrl, money } from "@/lib/format";
+import { bookingPlatform, platformIcon } from "@/lib/booking";
 import type { Activity, Flight, Lodging, Place } from "@/lib/types";
 import { Badge, Flag } from "@/components/ui/Bits";
 import { useNow } from "@/components/ui/hooks";
@@ -202,6 +203,7 @@ export function LodgingCard({ lodging, onEdit }: { lodging: Lodging; onEdit?: ()
   const dist = useGeo().distanceTo(lodging.lat, lodging.lng);
   const directions = directionsUrl(lodging.lat, lodging.lng, lodging.address);
   const day = (d: string | null) => (d ? fmtDate(d, { weekday: "short", day: "numeric", month: "short" }) : "—");
+  const platform = bookingPlatform(lodging.url);
 
   return (
     <motion.div layout className={cn("card group flex h-full flex-col overflow-hidden", status.key === "now" ? "ring-2 ring-brand-400" : "", status.key === "past" ? "opacity-75" : "")}>
@@ -230,6 +232,20 @@ export function LodgingCard({ lodging, onEdit }: { lodging: Lodging; onEdit?: ()
               <span className="inline-flex items-center gap-1 rounded-full bg-black/35 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-md">
                 <Moon className="h-3.5 w-3.5" /> {n} {n === 1 ? "noche" : "noches"}
               </span>
+            ) : null}
+            {platform && lodging.url ? (
+              <a
+                href={lodging.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-full bg-white/95 py-1 pl-1 pr-2.5 text-[11px] font-bold shadow-soft transition hover:bg-white"
+                style={{ color: platform.color }}
+                title={`Abrir en ${platform.label}`}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={platformIcon(platform)} alt="" className="h-4 w-4 rounded" loading="lazy" />
+                {platform.label}
+              </a>
             ) : null}
           </div>
           {onEdit ? (
@@ -301,7 +317,7 @@ export function LodgingCard({ lodging, onEdit }: { lodging: Lodging; onEdit?: ()
         {directions ? <ActionButton icon={Navigation} label="Cómo llegar" href={directions} active activeClass="text-brand-600 hover:bg-brand-50" /> : null}
         {lodging.phone ? <ActionButton icon={Phone} label="Llamar" href={"tel:" + lodging.phone.replace(/\s/g, "")} /> : null}
         {lodging.lat != null ? <ActionButton icon={MapIcon} label="Mapa" onClick={() => go("mapa", { focus: "l" + lodging.id })} /> : null}
-        {lodging.url ? <ActionButton icon={ExternalLink} label="Reserva" href={lodging.url} /> : null}
+        {lodging.url ? <ActionButton icon={ExternalLink} label={platform && platform.key !== "web" ? platform.label : "Reserva"} href={lodging.url} /> : null}
       </div>
     </motion.div>
   );

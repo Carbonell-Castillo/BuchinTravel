@@ -78,13 +78,13 @@ export const DOC_CATEGORIES: Record<DocCategory, { label: string; icon: LucideIc
 };
 
 export const EXPENSE_CATEGORIES: Record<ExpenseCategory, { label: string; icon: LucideIcon; color: string }> = {
-  food: { label: "Comida", icon: UtensilsCrossed, color: "#f97316" },
-  lodging: { label: "Hospedaje", icon: BedDouble, color: "#2563eb" },
-  transport: { label: "Transporte", icon: CarTaxiFront, color: "#475569" },
-  flights: { label: "Vuelos", icon: Plane, color: "#0ea5e9" },
-  activities: { label: "Actividades", icon: Ticket, color: "#0d9488" },
-  shopping: { label: "Compras", icon: ShoppingBag, color: "#db2777" },
-  other: { label: "Otro", icon: Wallet, color: "#64748b" },
+  food: { label: "Comida", icon: UtensilsCrossed, color: "#f47230" },
+  lodging: { label: "Hospedaje", icon: BedDouble, color: "#257de0" },
+  transport: { label: "Transporte", icon: CarTaxiFront, color: "#6a4ce2" },
+  flights: { label: "Vuelos", icon: Plane, color: "#f2a600" },
+  activities: { label: "Actividades", icon: Ticket, color: "#00b894" },
+  shopping: { label: "Compras", icon: ShoppingBag, color: "#ee7fac" },
+  other: { label: "Otro", icon: Wallet, color: "#8a8f98" },
 };
 
 export const NOTE_COLORS: Record<string, string> = {

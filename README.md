@@ -22,10 +22,12 @@ Organizador de viajes para dos personas: vuelos y boletos, itinerario día por d
 | **Vuelos** | Tarjetas tipo pase de abordar: terminal, puerta, asientos, PNR copiable, equipaje y boletos adjuntos. |
 | **Hospedaje** | Check-in/out, noches, dirección en el mapa, confirmación, teléfono y reserva. |
 | **Lugares y comida** | Restaurantes, cafés, bares, atracciones…, con imperdibles, visitados, calificación, precio, filtro por país y "+ Itinerario". |
-| **Boletos y docs** | Sube PDF, fotos o pases `.pkpass` (arrastrar y soltar), los vinculas a un vuelo, hotel o lugar y los abres con enlaces firmados temporales. Con **"Leer con IA"**, Claude lee el boleto o la reserva y prellena el vuelo, hotel o entrada (también desde Vuelos → "Desde boleto" y Hospedaje → "Desde reserva"). |
+| **Boletos y docs** | Sube PDF, fotos o pases `.pkpass` (arrastrar y soltar), los vinculas a un vuelo, hotel o lugar y los abres con enlaces firmados temporales. Con **"Leer con IA"**, Claude lee el boleto o la reserva y prellena el vuelo, hotel o entrada (también desde Vuelos → "Desde boleto" y Hospedaje → "Desde reserva"). Acepta hasta 8 archivos a la vez y capturas pegadas desde el portapapeles (Ctrl+V o botón "Pegar"); cada registro queda vinculado al archivo de donde salió. |
 | **Checklist** | Tres listas: **Antes de salir** (casa, celular, documentos a la mano), **Equipaje** y **Pendientes**, con secciones, responsable por persona y progreso. Plantillas hechas para tu viaje (adaptador de corriente por país, ropa según los días, abrigo según la temporada, efectivo en la moneda local), sugerencias de Claude, "Desmarcar todo" para el regreso y un **Modo salida** a pantalla completa que celebra cuando todo está listo. |
 | **Notas** | Notas de colores fijables (las importantes aparecen en Hoy). |
-| **Gastos** | Multimoneda, por categoría y quién pagó; calcula quién le debe a quién. |
+| **Gastos** | Multimoneda con total aproximado en la moneda del viaje (tipos de cambio de open.er-api.com), gasto por día y por persona, gráfica diaria, desglose por categoría con filtro, búsqueda y quién le debe a quién. |
+| **Enlaces de hospedaje** | Pega el enlace de Airbnb, Booking, Expedia, Agoda, Vrbo… y se llenan el nombre y las fechas cuando el enlace los trae. Un enlace de Google Maps o Apple Maps (también los cortos `maps.app.goo.gl`) llena la ubicación; `api/maps.php` resuelve los cortos solo hacia dominios de mapas. |
+| **Itinerario → boleto** | Tocar un vuelo, una llegada, un check-in o "Esta noche duermes en…" abre el boleto u hospedaje con rutas: al aeropuerto (y a qué hora llegar), del aeropuerto al hotel, Uber y transporte público. |
 | **Historial** | Registro de todo lo que cada persona agregó, cambió o borró. |
 | **Ajustes y personas** | Editar el viaje, enlace de invitación (WhatsApp / compartir), permisos *editor* o *solo ver*, salir o eliminar el viaje. |
 

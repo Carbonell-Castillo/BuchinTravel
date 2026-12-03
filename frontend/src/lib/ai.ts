@@ -35,6 +35,8 @@ export interface AiChatMessage {
 export interface AiExtraction {
   summary: string;
   document_id: number;
+  /** Todos los archivos leídos (cada elemento trae el suyo en document_id) */
+  document_ids?: number[];
   flights: {
     airline: string;
     flight_number: string;
@@ -50,6 +52,7 @@ export interface AiExtraction {
     booking_ref: string;
     baggage: string;
     notes: string;
+    document_id?: number;
   }[];
   lodgings: {
     name: string;
@@ -61,8 +64,9 @@ export interface AiExtraction {
     cost: number | null;
     currency: string;
     notes: string;
+    document_id?: number;
   }[];
-  entries: { title: string; category: Category; day: string | null; start_time: string | null; address: string; notes: string }[];
+  entries: { title: string; category: Category; day: string | null; start_time: string | null; address: string; notes: string; document_id?: number }[];
 }
 
 export interface AiPlaceInfo {
@@ -84,8 +88,9 @@ export function aiChat(tripId: number, messages: AiChatMessage[]) {
   });
 }
 
-export function aiExtract(tripId: number, documentId: number) {
-  return api<AiExtraction>("ai.php?action=extract", { method: "POST", body: { trip_id: tripId, document_id: documentId } });
+export function aiExtract(tripId: number, documents: number | number[]) {
+  const ids = Array.isArray(documents) ? documents : [documents];
+  return api<AiExtraction>("ai.php?action=extract", { method: "POST", body: { trip_id: tripId, document_ids: ids } });
 }
 
 export function aiPlaceInfo(tripId: number, target: { activity_id?: number; place_id?: number }) {
