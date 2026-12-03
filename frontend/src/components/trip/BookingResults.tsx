@@ -13,12 +13,13 @@ import type { AiExtraction, AiPassenger } from "@/lib/ai";
 import { datePart, fmtDate, fmtDateTime, fmtTime } from "@/lib/dates";
 import { CATEGORIES } from "@/lib/theme";
 import { TRAIN_MODES } from "@/lib/trains";
-import type { Activity, EntityType, Flight, Lodging, Train, TripBundle } from "@/lib/types";
+import type { Activity, EntityType, Flight, Lodging, Member, Train, TripBundle } from "@/lib/types";
 import { IconTile } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
 import { ActivityForm, FlightForm, LodgingForm, TrainForm } from "./forms";
-import { usePassengerSaver } from "./Passengers";
+import { matchMember, usePassengerSaver } from "./Passengers";
+import { firstName } from "@/lib/format";
 import { useEditor } from "./useEditor";
 import { useTrip } from "./TripContext";
 
@@ -47,8 +48,20 @@ export function existingTrain(b: TripBundle, t: AiTrain): Train | undefined {
   );
 }
 
-const paxLabel = (list?: AiPassenger[]) =>
-  list?.length ? list.map((p) => [p.name.split(/[\s/]+/).filter(Boolean).slice(-1)[0] ?? p.name, p.seat].filter(Boolean).join(" ")).join(", ") : "";
+const TITLES = new Set(["MR", "MRS", "MS", "MISS", "MSTR", "SR", "SRA", "SRTA"]);
+
+/** "Bryan 8A, Sofía 8B": nombre del integrante si coincide; si no, el nombre del boleto sin títulos */
+const paxLabel = (members: Member[], list?: AiPassenger[]) =>
+  list?.length
+    ? list
+        .map((p) => {
+          const m = matchMember(members, p.name);
+          const raw = p.name.includes("/") ? p.name.split("/").reverse().join(" ") : p.name;
+          const name = m ? firstName(m.name) : raw.split(/\s+/).filter((w) => w && !TITLES.has(w.replace(/\./g, "").toUpperCase()))[0] ?? raw;
+          return [name, p.car && !p.seat.includes(p.car) ? `coche ${p.car}` : "", p.seat].filter(Boolean).join(" ");
+        })
+        .join(", ")
+    : "";
 
 function Row({
   icon,
@@ -131,7 +144,8 @@ export function BookingResults({ result, showFiles }: { result: BookingSet; show
     if (data.documents.find((d) => d.id === docId)?.entity_type) return;
     linked.current.add(docId);
     try {
-      await api(`files.php?id=${docId}`, { method: "PUT", body: { entity_type: type, entity_id: id } });
+      const category = type === "flights" ? "flight" : type === "lodgings" ? "lodging" : type === "activities" ? "entry" : "transport";
+      await api(`files.php?id=${docId}`, { method: "PUT", body: { entity_type: type, entity_id: id, category } });
     } catch {
       /* el registro ya existe; el vínculo es opcional */
     }
@@ -177,7 +191,7 @@ export function BookingResults({ result, showFiles }: { result: BookingSet; show
               icon={Plane}
               color="#0ea5e9"
               title={`${f.from_code || "?"} → ${f.to_code || "?"} ${f.flight_number ? `· ${f.flight_number}` : ""}`}
-              subtitle={[f.airline, f.depart_at ? fmtDateTime(f.depart_at.replace("T", " ")) : "", paxLabel(f.passengers) || (f.seats ? `Asientos ${f.seats}` : ""), docName(f.document_id)].filter(Boolean).join(" · ")}
+              subtitle={[f.airline, f.depart_at ? fmtDateTime(f.depart_at.replace("T", " ")) : "", paxLabel(data.members, f.passengers) || (f.seats ? `Asientos ${f.seats}` : ""), docName(f.document_id)].filter(Boolean).join(" · ")}
               done={done.has(key)}
               existing={!!ex}
               onAttach={ex ? () => attachTo(key, "flight", ex.id, f.document_id, f.passengers) : undefined}
@@ -200,7 +214,7 @@ export function BookingResults({ result, showFiles }: { result: BookingSet; show
               icon={TRAIN_MODES[t.mode]?.icon ?? TrainFront}
               color={TRAIN_MODES[t.mode]?.color ?? "#059669"}
               title={`${t.from_station || "?"} → ${t.to_station || "?"}${t.number ? ` · ${t.number}` : ""}`}
-              subtitle={[t.operator, t.depart_at ? fmtDateTime(t.depart_at.replace("T", " ")) : "", paxLabel(t.passengers) || (t.seats ? `Asientos ${t.seats}` : ""), docName(t.document_id)].filter(Boolean).join(" · ")}
+              subtitle={[t.operator, t.depart_at ? fmtDateTime(t.depart_at.replace("T", " ")) : "", paxLabel(data.members, t.passengers) || (t.seats ? `Asientos ${t.seats}` : ""), docName(t.document_id)].filter(Boolean).join(" · ")}
               done={done.has(key)}
               existing={!!ex}
               onAttach={ex ? () => attachTo(key, "train", ex.id, t.document_id, t.passengers) : undefined}

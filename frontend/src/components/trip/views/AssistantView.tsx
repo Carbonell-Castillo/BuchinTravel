@@ -99,6 +99,8 @@ function Proposal({ p, added, busy, onAdd, onReview }: { p: AiProposal; added: b
   ].filter(Boolean);
   const files = p.document_ids?.length ?? 0;
   const steps = p.route ?? [];
+  const existingAct = p.kind === "attach" && p.target_type === "activities" ? data.activities.find((a) => a.id === p.target_id) : undefined;
+  const newTime = existingAct && p.start_time && p.start_time !== existingAct.start_time?.slice(0, 5) ? p.start_time : null;
   return (
     <motion.div layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="flex items-start gap-3 rounded-2xl bg-white p-3 ring-1 ring-ink-900/5">
       {p.kind === "place" || p.kind === "activity" ? <IconTile icon={cat.icon} color={cat.color} /> : <IconTile icon={k.icon} color={p.kind === "attach" ? "#0ea5e9" : "#64748b"} />}
@@ -106,6 +108,11 @@ function Proposal({ p, added, busy, onAdd, onReview }: { p: AiProposal; added: b
         <p className="text-sm font-bold leading-snug text-ink-800">{p.title}</p>
         <p className="text-[11px] font-semibold text-ink-400">{meta.join(" · ")}</p>
         {p.notes && p.kind !== "note" ? <p className="mt-0.5 line-clamp-2 text-xs text-ink-500">{p.notes}</p> : null}
+        {newTime ? (
+          <p className="mt-1 text-[11px] font-bold text-amber-700">
+            Cambia la hora: {existingAct?.start_time ? fmtTime(existingAct.start_time) : "sin hora"} → {fmtTime(newTime)}
+          </p>
+        ) : null}
         {files || steps.length ? (
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             {files ? (
@@ -305,7 +312,9 @@ export function AssistantView() {
     setMessages((all) => all.map((m, i) => (i === msg ? { ...m, added: [...new Set([...(m.added ?? []), idx])] } : m)));
 
   /** Vincula los archivos de la propuesta al registro (y ajusta su categoría) */
-  const linkDocs = async (ids: number[] | undefined, type: EntityType, id: number, label?: string) => {
+  const linkDocs = async (ids: number[] | undefined, type: EntityType, id: number, rawLabel?: string) => {
+    // "Entrada · Entrada teamLab…" → "Entrada teamLab…"
+    const label = (rawLabel && /^Entrada · (entrada|boleto|ticket|e-ticket)/i.test(rawLabel) ? rawLabel.slice("Entrada · ".length) : rawLabel)?.slice(0, 150);
     for (const [n, docId] of (ids ?? []).entries()) {
       const doc = data.documents.find((d) => d.id === docId);
       if (doc?.entity_type) continue; // ya estaba vinculado a otra cosa
@@ -346,6 +355,15 @@ export function AssistantView() {
         await linkDocs(docs.filter((d) => !own.includes(d)), p.target_type, p.target_id);
       } else {
         await linkDocs(docs, p.target_type, p.target_id, p.target_type === "activities" ? `Entrada · ${p.title}` : undefined);
+        // Actividad que ya existe: corrige la hora con la del boleto y guarda cómo llegar
+        const act = p.target_type === "activities" ? data.activities.find((a) => a.id === p.target_id) : undefined;
+        if (act) {
+          const patch: Record<string, unknown> = {};
+          if (p.start_time && p.start_time !== act.start_time?.slice(0, 5)) patch.start_time = p.start_time;
+          if (p.end_time && p.end_time !== act.end_time?.slice(0, 5)) patch.end_time = p.end_time;
+          if (p.route?.length) patch.route = serializeRoute({ from: "", steps: p.route });
+          if (Object.keys(patch).length) await api(`resource.php?type=activities&id=${act.id}`, { method: "PUT", body: patch });
+        }
       }
     } else return false;
     return true;

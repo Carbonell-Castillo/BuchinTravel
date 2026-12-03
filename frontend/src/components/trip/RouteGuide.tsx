@@ -6,12 +6,14 @@
  */
 import Link from "next/link";
 import { AnimatePresence, Reorder } from "motion/react";
-import { ArrowDown, ArrowUp, Clock, ExternalLink, Flag as FlagIcon, Lightbulb, MapPin, Pencil, Plus, Route, Sparkles, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Clock, ExternalLink, Flag as FlagIcon, Lightbulb, MapPin, MapPinCheck, Navigation, Pencil, Plus, Route, Share2, Signpost, Sparkles, Trash2 } from "lucide-react";
 import { createElement, useState } from "react";
 import { aiRoute, useAiStatus } from "@/lib/ai";
 import { cn } from "@/lib/format";
-import { emptyStep, minutesLabel, parseRoute, routeMinutes, type RouteGuide, type RouteStep, serializeRoute, STEP_MODES, type StepMode, stepMapsUrl } from "@/lib/route";
-import { destinationOn, lodgingOn } from "@/lib/trip";
+import { emptyStep, fullRouteUrl, minutesLabel, parseRoute, routeMinutes, routePoints, routeShareText, type RouteGuide, type RoutePoint, type RouteStep, serializeRoute, STEP_MODES, type StepMode, stepMapsUrl, stopsRouteUrl } from "@/lib/route";
+import { activityCoords, destinationOn, lodgingOn } from "@/lib/trip";
+import { TripMap, type MapMarker } from "@/components/map";
+import { PlaceInput } from "./PlaceInput";
 import type { Activity } from "@/lib/types";
 import { Button } from "@/components/ui/Button";
 import { Input, Textarea } from "@/components/ui/Field";
@@ -41,10 +43,40 @@ export function RouteBadge({ raw, className }: { raw: string | null | undefined;
 }
 
 /** Flujo de solo lectura */
-export function RouteFlow({ guide, destination, city }: { guide: RouteGuide; destination: string; city?: string | null }) {
+export function RouteFlow({ guide, dest, title, city }: { guide: RouteGuide; dest: RoutePoint; title: string; city?: string | null }) {
+  const toast = useToast();
   const total = routeMinutes(guide);
+  const destination = dest.label;
+  const pts = routePoints(guide, dest);
+  // Inicio de cada tramo: la salida o el final del tramo anterior
+  const starts = guide.steps.map((_, i) => pts[i] ?? null);
+  const located = pts.filter((p): p is RoutePoint & { lat: number; lng: number } => p.lat != null && p.lng != null);
+  const markers: MapMarker[] = [];
+  if (guide.from_lat != null && guide.from_lng != null) markers.push({ id: "o", lat: guide.from_lat, lng: guide.from_lng, icon: MapPin, color: "#0f172a", title: guide.from || "Salida", kindLabel: "Salida" });
+  guide.steps.forEach((s, i) => {
+    if (s.lat != null && s.lng != null) markers.push({ id: `s${i}`, lat: s.lat, lng: s.lng, icon: STEP_MODES[s.mode].icon, color: STEP_MODES[s.mode].color, title: s.to || `Tramo ${i + 1}`, subtitle: [STEP_MODES[s.mode].label, s.line].filter(Boolean).join(" · "), kindLabel: `Tramo ${i + 1}`, num: i + 1 });
+  });
+  if (dest.lat != null && dest.lng != null && !markers.some((m) => m.lat === dest.lat && m.lng === dest.lng)) markers.push({ id: "d", lat: dest.lat, lng: dest.lng, icon: FlagIcon, color: "#f95d35", title: destination, kindLabel: "Destino" });
+
+  const share = async () => {
+    const text = routeShareText(guide, dest, title, city);
+    try {
+      if (navigator.share) await navigator.share({ title: `Cómo llegar a ${title}`, text });
+      else {
+        await navigator.clipboard.writeText(text);
+        toast.success("Guía copiada: pégala en WhatsApp, notas…");
+      }
+    } catch (e) {
+      if ((e as Error)?.name !== "AbortError") {
+        await navigator.clipboard?.writeText(text).catch(() => {});
+        toast.success("Guía copiada");
+      }
+    }
+  };
+
   return (
     <div className="rounded-3xl bg-sand-50 p-4 ring-1 ring-ink-900/5">
+      {markers.length >= 2 ? <TripMap markers={markers} route={located.map((p) => [p.lat, p.lng] as [number, number])} className="mb-4 h-48 rounded-2xl ring-1 ring-ink-900/5" /> : null}
       {total ? (
         <p className="mb-3 flex items-center gap-1.5 text-xs font-bold text-ink-500">
           <Clock className="h-3.5 w-3.5" /> Unos {minutesLabel(total)} · {guide.steps.length} {guide.steps.length === 1 ? "tramo" : "tramos"}
@@ -57,7 +89,10 @@ export function RouteFlow({ guide, destination, city }: { guide: RouteGuide; des
             <MapPin className="h-4 w-4" />
           </span>
           <span className="absolute left-[15px] top-8 bottom-0 w-0.5 bg-ink-200" />
-          <p className="min-w-0 self-center text-sm font-bold text-ink-800">{guide.from || guide.steps[0]?.from || "Salida"}</p>
+          <p className="flex min-w-0 items-center gap-1.5 self-center text-sm font-bold text-ink-800">
+            {guide.from || guide.steps[0]?.from || "Salida"}
+            {guide.from_lat != null ? <MapPinCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-label="Con ubicación" /> : null}
+          </p>
         </li>
         {guide.steps.map((s, i) => {
           const m = STEP_MODES[s.mode];
@@ -83,10 +118,11 @@ export function RouteFlow({ guide, destination, city }: { guide: RouteGuide; des
                       ) : (
                         s.to || s.from
                       )}
+                      {s.lat != null ? <MapPinCheck className="ml-1 inline h-3.5 w-3.5 align-[-2px] text-emerald-500" aria-label="Con ubicación" /> : null}
                     </p>
                   </div>
                   <a
-                    href={stepMapsUrl(s, city)}
+                    href={stepMapsUrl(s, city, starts[i])}
                     target="_blank"
                     rel="noreferrer"
                     className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-ink-300 transition hover:bg-sand-100 hover:text-brand-600"
@@ -114,6 +150,33 @@ export function RouteFlow({ guide, destination, city }: { guide: RouteGuide; des
           <Lightbulb className="mt-px h-3.5 w-3.5 shrink-0 text-amber-500" /> {guide.tip}
         </p>
       ) : null}
+      {/* Llevar todo el flujo a Google Maps */}
+      <div className="mt-4 grid gap-2 sm:grid-cols-3">
+        <a
+          href={fullRouteUrl(guide, dest, city)}
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-center justify-center gap-1.5 rounded-2xl bg-ink-900 px-3 py-3 text-xs font-bold text-white transition hover:bg-ink-800"
+          title="De la salida al destino; Google Maps muestra horarios y transbordos en vivo"
+        >
+          <Navigation className="h-4 w-4" /> Abrir en Google Maps
+        </a>
+        <a
+          href={stopsRouteUrl(guide, dest, city)}
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-center justify-center gap-1.5 rounded-2xl bg-white px-3 py-3 text-xs font-bold text-ink-700 ring-1 ring-ink-900/10 transition hover:bg-sand-100"
+          title="Todas las paradas del flujo en un mapa (Google Maps no permite varias paradas en transporte público)"
+        >
+          <Signpost className="h-4 w-4" /> Con todas las paradas
+        </a>
+        <button type="button" onClick={share} className="flex items-center justify-center gap-1.5 rounded-2xl bg-white px-3 py-3 text-xs font-bold text-ink-700 ring-1 ring-ink-900/10 transition hover:bg-sand-100">
+          <Share2 className="h-4 w-4" /> Compartir guía
+        </button>
+      </div>
+      {guide.steps.length > 1 && guide.steps.some((s) => s.lat == null) ? (
+        <p className="mt-2 text-[11px] text-ink-400">Tip: agrega la ubicación de cada estación o parada para que el mapa y las paradas queden exactos.</p>
+      ) : null}
     </div>
   );
 }
@@ -126,7 +189,25 @@ interface EditStep extends RouteStep {
 let seq = 0;
 const withKey = (s: RouteStep): EditStep => ({ ...s, key: `s${++seq}` });
 
-function StepEditor({ step, index, count, onChange, onMove, onRemove }: { step: EditStep; index: number; count: number; onChange: (s: EditStep) => void; onMove: (d: -1 | 1) => void; onRemove: () => void }) {
+function StepEditor({
+  step,
+  index,
+  count,
+  onChange,
+  onMove,
+  onRemove,
+  countryCodes,
+  near,
+}: {
+  step: EditStep;
+  index: number;
+  count: number;
+  onChange: (s: EditStep) => void;
+  onMove: (d: -1 | 1) => void;
+  onRemove: () => void;
+  countryCodes?: string[];
+  near?: { lat: number; lng: number } | null;
+}) {
   const m = STEP_MODES[step.mode];
   const set = <K extends keyof RouteStep>(k: K, v: RouteStep[K]) => onChange({ ...step, [k]: v });
   return (
@@ -165,7 +246,14 @@ function StepEditor({ step, index, count, onChange, onMove, onRemove }: { step: 
       </div>
       <div className="grid gap-2.5 sm:grid-cols-2">
         <Input label="Desde" value={step.from} onChange={(e) => set("from", e.target.value)} placeholder={index === 0 ? "Hotel" : "Estación / parada"} />
-        <Input label="Hasta" value={step.to} onChange={(e) => set("to", e.target.value)} placeholder="Estación / parada / lugar" />
+        <PlaceInput
+          label="Hasta (ubicación opcional)"
+          value={{ text: step.to, lat: step.lat ?? null, lng: step.lng ?? null }}
+          onChange={(v) => onChange({ ...step, to: v.text, lat: v.lat, lng: v.lng })}
+          placeholder="Busca la estación, parada o lugar"
+          countryCodes={countryCodes}
+          near={near}
+        />
       </div>
       <div className="mt-2.5 grid grid-cols-[1fr_6.5rem] gap-2.5">
         <Input
@@ -185,7 +273,13 @@ function RouteEditorSheet({ activity, initial, open, onClose }: { activity: Acti
   const { data, save } = useTrip();
   const toast = useToast();
   const hotel = lodgingOn(data, activity.day);
+  const dest = destinationOn(data, activity.day);
+  const near = activityCoords(data, activity) ?? (hotel?.lat != null && hotel?.lng != null ? { lat: hotel.lat, lng: hotel.lng } : null);
+  const cc = dest?.country_code ? [dest.country_code] : undefined;
   const [from, setFrom] = useState(initial?.from ?? hotel?.name ?? "");
+  const [fromAt, setFromAt] = useState<{ lat: number | null; lng: number | null }>(() =>
+    initial ? { lat: initial.from_lat ?? null, lng: initial.from_lng ?? null } : { lat: hotel?.lat ?? null, lng: hotel?.lng ?? null }
+  );
   const [tip, setTip] = useState(initial?.tip ?? "");
   const [steps, setSteps] = useState<EditStep[]>(() => (initial?.steps.length ? initial.steps : [emptyStep("walk", hotel?.name ?? "")]).map(withKey));
   const [busy, setBusy] = useState(false);
@@ -222,7 +316,7 @@ function RouteEditorSheet({ activity, initial, open, onClose }: { activity: Acti
   };
 
   const submit = async () => {
-    const raw = serializeRoute({ from, tip, steps: steps.map(({ key: _k, ...s }) => (void _k, s)) });
+    const raw = serializeRoute({ from, from_lat: fromAt.lat, from_lng: fromAt.lng, tip, steps: steps.map(({ key: _k, ...s }) => (void _k, s)) });
     setBusy(true);
     try {
       await save("activities", { route: raw ?? "" }, activity.id);
@@ -260,11 +354,21 @@ function RouteEditorSheet({ activity, initial, open, onClose }: { activity: Acti
       }
     >
       <div className="flex flex-col gap-3 pb-2 pt-1">
-        <Input label="Salgo desde" value={from} onChange={(e) => setFrom(e.target.value)} placeholder="Hotel, estación, otro lugar…" icon={<MapPin className="h-4 w-4" />} />
+        <PlaceInput
+          label="Salgo desde"
+          value={{ text: from, lat: fromAt.lat, lng: fromAt.lng }}
+          onChange={(v) => {
+            setFrom(v.text);
+            setFromAt({ lat: v.lat, lng: v.lng });
+          }}
+          placeholder="Hotel, estación, otro lugar…"
+          countryCodes={cc}
+          near={near}
+        />
         <Reorder.Group axis="y" values={steps} onReorder={setSteps} className="flex flex-col gap-3">
           <AnimatePresence initial={false}>
             {steps.map((s, i) => (
-              <StepEditor key={s.key} step={s} index={i} count={steps.length} onChange={(x) => update(i, x)} onMove={(d) => move(i, d)} onRemove={() => setSteps((prev) => prev.filter((x) => x.key !== s.key))} />
+              <StepEditor key={s.key} step={s} index={i} count={steps.length} onChange={(x) => update(i, x)} countryCodes={cc} near={near} onMove={(d) => move(i, d)} onRemove={() => setSteps((prev) => prev.filter((x) => x.key !== s.key))} />
             ))}
           </AnimatePresence>
         </Reorder.Group>
@@ -287,6 +391,8 @@ export function RouteSection({ activity, Section }: { activity: Activity; Sectio
   const [busy, setBusy] = useState(false);
   const dest = destinationOn(data, activity.day);
   const place = activity.place_id ? data.places.find((p) => p.id === activity.place_id) : undefined;
+  const at = activityCoords(data, activity);
+  const destPoint: RoutePoint = { label: place?.name ?? activity.title, lat: at?.lat ?? null, lng: at?.lng ?? null };
 
   if (!guide && !canEdit) return null;
 
@@ -298,7 +404,10 @@ export function RouteSection({ activity, Section }: { activity: Activity; Sectio
         toast.info("Claude no pudo armar la ruta. Agrega la dirección de la actividad e intenta de nuevo.");
         return;
       }
-      setEdit({ n: Date.now(), initial: { from: r.from, tip: r.tip, steps: r.steps } });
+      // Si sale del hotel de ese día, toma su ubicación
+      const hotel = lodgingOn(data, activity.day);
+      const fromHotel = !!hotel && hotel.lat != null && (!r.from || r.from.toLowerCase().includes(hotel.name.toLowerCase().slice(0, 12)));
+      setEdit({ n: Date.now(), initial: { from: r.from || hotel?.name || "", from_lat: fromHotel ? hotel!.lat : null, from_lng: fromHotel ? hotel!.lng : null, tip: r.tip, steps: r.steps } });
     } catch (e) {
       toast.error(e);
     } finally {
@@ -319,7 +428,7 @@ export function RouteSection({ activity, Section }: { activity: Activity; Sectio
       }
     >
       {guide ? (
-        <RouteFlow guide={guide} destination={place?.name ?? activity.title} city={dest?.city} />
+        <RouteFlow guide={guide} dest={destPoint} title={activity.title} city={dest?.city} />
       ) : (
         <div className="grid gap-2 sm:grid-cols-2">
           <button

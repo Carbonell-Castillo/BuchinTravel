@@ -239,12 +239,29 @@ function TemplatesSheet({ open, onClose, list }: { open: boolean; onClose: () =>
   const [sel, setSel] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
 
+  // Elementos ya ofrecidos desde que se abrió la hoja: el viaje se refresca solo cada cierto
+  // tiempo y eso NO debe volver a marcar lo que el usuario quitó.
+  const offered = useRef<Set<string> | null>(null);
   useEffect(() => {
-    if (!open) return;
-    // Preselecciona todo lo que aún no está en la lista
-    const s = new Set<string>();
-    sections.forEach((sec) => sec.items.forEach((it) => !existing.has(normalizeText(it)) && s.add(`${sec.section}::${it}`)));
-    queueMicrotask(() => setSel(s));
+    if (!open) {
+      offered.current = null;
+      return;
+    }
+    const first = offered.current === null;
+    const seen = offered.current ?? new Set<string>();
+    const fresh: string[] = [];
+    sections.forEach((sec) =>
+      sec.items.forEach((it) => {
+        const k = `${sec.section}::${it}`;
+        if (seen.has(k)) return;
+        seen.add(k);
+        // Preselecciona solo lo nuevo que aún no está en la lista
+        if (!existing.has(normalizeText(it))) fresh.push(k);
+      })
+    );
+    offered.current = seen;
+    if (first) queueMicrotask(() => setSel(new Set(fresh)));
+    else if (fresh.length) queueMicrotask(() => setSel((s) => new Set([...s, ...fresh])));
   }, [open, sections, existing]);
 
   const toggle = (k: string) => setSel((s) => {
