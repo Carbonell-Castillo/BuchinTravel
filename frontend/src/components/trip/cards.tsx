@@ -16,6 +16,8 @@ import type { Activity, Flight, Lodging, Place } from "@/lib/types";
 import { Badge, Flag } from "@/components/ui/Bits";
 import { useNow } from "@/components/ui/hooks";
 import { ACCEPT, Attachments, openDocument, useUploader } from "./Attachments";
+import { RouteBadge } from "./RouteGuide";
+import { Passengers } from "./Passengers";
 import { useToast } from "@/components/ui/Toast";
 import { useTrip } from "./TripContext";
 import { useGeo } from "./Geo";
@@ -164,6 +166,7 @@ export function FlightCard({ flight, onEdit, compact }: { flight: Flight; onEdit
               {flight.booking_ref ? <CopyChip value={flight.booking_ref} label="PNR" /> : null}
               <Attachments entityType="flights" entityId={flight.id} category="flight" compact className="ml-auto" />
             </div>
+            <Passengers kind="flight" parentId={flight.id} />
           </div>
         </>
       ) : null}
@@ -479,6 +482,11 @@ export function ActivityCard({ activity, onOpen, index }: { activity: Activity; 
         {activity.notes ? <p className="line-clamp-1 whitespace-pre-line text-sm text-ink-500">{activity.notes}</p> : null}
         <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-1.5" onClick={(e) => e.stopPropagation()}>
           <TicketButton activity={activity} onMany={onOpen} hideEmpty={!PHOTO_ACTIVITY.has(activity.category)} className="!px-2.5 !py-1" />
+          {activity.route ? (
+            <button type="button" onClick={onOpen} title="Ver cómo llegar" className="rounded-full">
+              <RouteBadge raw={activity.route} className="py-1" />
+            </button>
+          ) : null}
           {activity.cost != null ? <Badge className="bg-ink-900/5 text-ink-600">{money(activity.cost, data.trip.currency)}</Badge> : null}
           <span className="ml-auto flex items-center gap-1">
             {directions ? (

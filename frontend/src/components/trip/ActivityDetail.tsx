@@ -21,6 +21,7 @@ import { useToast } from "@/components/ui/Toast";
 import { TripMap } from "@/components/map";
 import { ACCEPT, DocIcon, openDocument, Thumb, useUploader } from "./Attachments";
 import { ActivityForm } from "./forms";
+import { RouteSection } from "./RouteGuide";
 import { useEditor } from "./useEditor";
 import { useTrip } from "./TripContext";
 
@@ -367,6 +368,9 @@ export function ActivityDetail({ activityId, open, onClose, onEdit }: { activity
           {hotel ? <p className="mt-2 text-xs text-ink-400">Esa noche duermen en {hotel.name}.</p> : null}
         </Section>
       ) : null}
+
+      {/* Cómo llegar: flujo de traslados */}
+      <RouteSection activity={a} Section={Section} />
 
       {/* Lugar vinculado */}
       {place ? (

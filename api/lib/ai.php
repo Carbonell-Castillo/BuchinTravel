@@ -239,9 +239,27 @@ function ai_trip_context(int $tripId): string
         $L[] = '(sin destinos registrados)';
     }
 
-    $L[] = "\nVUELOS (hora local del boleto):";
+    // Boletos por persona, agrupados por vuelo/tren
+    $passes = ['f' => [], 't' => []];
+    try {
+        foreach (q_all('SELECT p.*, u.name AS member_name FROM passes p LEFT JOIN users u ON u.id = p.member_id WHERE p.trip_id = ? ORDER BY p.id', [$tripId]) as $p) {
+            $name = trim((string) ($p['name'] ?: $p['member_name'])) ?: 'pasajero';
+            $bits = array_filter([$p['car'] ? "coche {$p['car']}" : '', $p['seat'] ? "asiento {$p['seat']}" : '', (string) $p['seat_class']]);
+            $txt = $name . ($bits ? ' (' . implode(', ', $bits) . ')' : '');
+            if ($p['flight_id']) {
+                $passes['f'][(int) $p['flight_id']][] = $txt;
+            } elseif ($p['train_id']) {
+                $passes['t'][(int) $p['train_id']][] = $txt;
+            }
+        }
+    } catch (Throwable) {
+        // tabla aún sin migrar
+    }
+    $who = static fn (array $list): string => $list ? ' · boletos: ' . implode('; ', $list) : '';
+
+    $L[] = "\nVUELOS (hora local del boleto; #id para referirte a ellos):";
     foreach (q_all('SELECT * FROM flights WHERE trip_id = ? ORDER BY depart_at', [$tripId]) as $f) {
-        $L[] = sprintf(
+        $L[] = "#{$f['id']} " . sprintf(
             '- %s %s %s(%s) → %s(%s) · sale %s · llega %s%s%s',
             $f['airline'] ?? '',
             $f['flight_number'] ?? '',
@@ -253,12 +271,12 @@ function ai_trip_context(int $tripId): string
             $f['arrive_at'] ? substr($f['arrive_at'], 0, 16) : '?',
             $f['terminal'] ? " · terminal {$f['terminal']}" : '',
             $f['notes'] ? " · {$f['notes']}" : ''
-        );
+        ) . $who($passes['f'][(int) $f['id']] ?? []);
     }
 
-    $L[] = "\nTRENES, BUSES Y FERRIS (hora local):";
+    $L[] = "\nTRENES, BUSES Y FERRIS (hora local; #id):";
     foreach (q_all('SELECT * FROM trains WHERE trip_id = ? ORDER BY depart_at', [$tripId]) as $t) {
-        $L[] = sprintf(
+        $L[] = "#{$t['id']} " . sprintf(
             '- [%s] %s %s · %s%s → %s%s · sale %s · llega %s%s%s',
             $t['mode'],
             $t['operator'] ?? '',
@@ -271,12 +289,12 @@ function ai_trip_context(int $tripId): string
             $t['arrive_at'] ? substr($t['arrive_at'], 0, 16) : '?',
             $t['seats'] ? " · asientos {$t['seats']}" : '',
             $t['notes'] ? " · {$t['notes']}" : ''
-        );
+        ) . $who($passes['t'][(int) $t['id']] ?? []);
     }
 
     $L[] = "\nHOSPEDAJE:";
     foreach (q_all('SELECT * FROM lodgings WHERE trip_id = ? ORDER BY check_in', [$tripId]) as $l) {
-        $L[] = "- {$l['name']} · check-in " . substr((string) $l['check_in'], 0, 16) . ' · check-out ' . substr((string) $l['check_out'], 0, 16)
+        $L[] = "#{$l['id']} - {$l['name']} · check-in " . substr((string) $l['check_in'], 0, 16) . ' · check-out ' . substr((string) $l['check_out'], 0, 16)
             . ($l['address'] ? " · {$l['address']}" : '') . ($l['lat'] ? " · coords {$l['lat']},{$l['lng']}" : '');
     }
 
@@ -294,7 +312,7 @@ function ai_trip_context(int $tripId): string
             $day = $a['day'];
             $L[] = "{$day}:";
         }
-        $L[] = '  - ' . ($a['start_time'] ? substr($a['start_time'], 0, 5) : 'sin hora') . " {$a['title']}"
+        $L[] = "  #{$a['id']} - " . ($a['start_time'] ? substr($a['start_time'], 0, 5) : 'sin hora') . " {$a['title']}"
             . ($a['place_name'] && $a['place_name'] !== $a['title'] ? " @ {$a['place_name']}" : '')
             . ($a['done'] ? ' (hecho)' : '') . ($a['notes'] ? " · {$a['notes']}" : '');
     }

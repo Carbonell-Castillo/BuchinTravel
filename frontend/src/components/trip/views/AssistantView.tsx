@@ -2,21 +2,27 @@
 
 import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUp, CalendarDays, Check, Compass, KeyRound, ListChecks, type LucideIcon, MapPin, MessageCircle, RotateCcw, Search, Sparkles, StickyNote, Ticket, UtensilsCrossed } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUp, CalendarDays, Check, CheckCheck, ClipboardPaste, Compass, FileText, KeyRound, ListChecks, type LucideIcon, MapPin, MessageCircle, Paperclip, Pencil, RotateCcw, Search, Sparkles, StickyNote, Ticket, UtensilsCrossed, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api } from "@/lib/api";
 import { AI_MODEL_LABEL, aiChat, useAiStatus, type AiChatMessage, type AiProposal } from "@/lib/ai";
+import { serializeRoute, STEP_MODES } from "@/lib/route";
 import { countryName } from "@/lib/countries";
 import { addDays, fmtDate, fmtTime, todayISO, tripPhase } from "@/lib/dates";
 import { CATEGORIES } from "@/lib/theme";
 import { destinationOn, lodgingOn } from "@/lib/trip";
 import { cn, firstName } from "@/lib/format";
-import type { Activity, Place } from "@/lib/types";
+import type { Activity, DocCategory, EntityType, Place, TripDocument } from "@/lib/types";
 import { Avatar, IconTile } from "@/components/ui/Bits";
 import { Button, buttonClass } from "@/components/ui/Button";
 import { Markdown } from "@/components/ui/Markdown";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/components/ui/Toast";
 import { ActivityForm, PlaceForm } from "../forms";
+import { ACCEPT, DocIcon, useUploader } from "../Attachments";
+import { AI_READABLE } from "../AiImport";
+import { BookingResults, bookingCount } from "../BookingResults";
+import { usePassengerSaver } from "../Passengers";
 import { useEditor } from "../useEditor";
 import { useTrip } from "../TripContext";
 
@@ -25,7 +31,30 @@ const KIND: Record<AiProposal["kind"], { icon: LucideIcon; label: string }> = {
   activity: { icon: CalendarDays, label: "Al itinerario" },
   checklist: { icon: ListChecks, label: "Pendiente" },
   note: { icon: StickyNote, label: "Nota" },
+  attach: { icon: Ticket, label: "Boleto" },
 };
+
+const MAX_FILES = 8;
+const TARGET_LABEL: Record<string, string> = { activities: "actividad", flights: "vuelo", trains: "tren", lodgings: "hospedaje", places: "lugar" };
+const DOC_CAT: Record<string, DocCategory> = { activities: "entry", places: "entry", flights: "flight", trains: "transport", passes: "transport", lodgings: "lodging" };
+
+/** Se guarda con un toque (sin abrir formulario) */
+const direct = (p: AiProposal) => p.kind === "checklist" || p.kind === "note" || p.kind === "attach" || (p.kind === "activity" && !!p.day);
+
+interface Staged {
+  id: string;
+  file: File;
+  preview: string | null;
+}
+
+/** "image.png" pegada → "Captura 2026-12-02 18.04.05.png" */
+function nameForPasted(file: File, i: number): File {
+  if (file.name && !/^image\.(png|jpe?g|gif|webp)$/i.test(file.name)) return file;
+  const d = new Date();
+  const ext = (file.type.split("/")[1] || "png").replace("jpeg", "jpg");
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return new File([file], `Captura ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}${i ? ` (${i + 1})` : ""}.${ext}`, { type: file.type });
+}
 
 function storageKey(tripId: number) {
   return `bt_ai_chat_${tripId}`;
@@ -40,22 +69,61 @@ function loadHistory(tripId: number): AiChatMessage[] {
   }
 }
 
-function Proposal({ p, added, busy, onAdd }: { p: AiProposal; added: boolean; busy: boolean; onAdd: () => void }) {
-  const { canEdit } = useTrip();
+function Proposal({ p, added, busy, onAdd, onReview }: { p: AiProposal; added: boolean; busy: boolean; onAdd: () => void; onReview?: () => void }) {
+  const { data, canEdit } = useTrip();
   const cat = CATEGORIES[p.category] ?? CATEGORIES.other;
   const k = KIND[p.kind];
+  const target =
+    p.kind === "attach" && p.target_type
+      ? p.target_type === "activities"
+        ? data.activities.find((a) => a.id === p.target_id)?.title
+        : p.target_type === "lodgings"
+          ? data.lodgings.find((l) => l.id === p.target_id)?.name
+          : p.target_type === "places"
+            ? data.places.find((x) => x.id === p.target_id)?.name
+            : p.target_type === "flights"
+              ? (() => {
+                  const f = data.flights.find((x) => x.id === p.target_id);
+                  return f ? `${f.from_code} → ${f.to_code}` : undefined;
+                })()
+              : (() => {
+                  const t = (data.trains ?? []).find((x) => x.id === p.target_id);
+                  return t ? `${t.from_station} → ${t.to_station}` : undefined;
+                })()
+      : undefined;
   const meta = [
-    p.kind === "checklist" ? (p.list === "packing" ? "Equipaje" : "Pendiente") : p.kind === "note" ? "Nota" : cat.label,
-    p.day ? fmtDate(p.day, { weekday: "short", day: "numeric", month: "short" }) : "",
-    p.start_time ? fmtTime(p.start_time) : "",
+    p.kind === "checklist" ? (p.list === "packing" ? "Equipaje" : "Pendiente") : p.kind === "note" ? "Nota" : p.kind === "attach" ? `A ${TARGET_LABEL[p.target_type ?? ""] ?? "registro"}${target ? `: ${target}` : ""}` : cat.label,
+    p.day ? fmtDate(p.day, { weekday: "short", day: "numeric", month: "short" }) : p.kind === "activity" ? "Sin día" : "",
+    p.start_time ? fmtTime(p.start_time) + (p.end_time ? `–${fmtTime(p.end_time)}` : "") : "",
+    p.passenger ? [p.passenger, p.car ? `coche ${p.car}` : "", p.seat ? `asiento ${p.seat}` : ""].filter(Boolean).join(" · ") : "",
   ].filter(Boolean);
+  const files = p.document_ids?.length ?? 0;
+  const steps = p.route ?? [];
   return (
     <motion.div layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="flex items-start gap-3 rounded-2xl bg-white p-3 ring-1 ring-ink-900/5">
-      {p.kind === "place" || p.kind === "activity" ? <IconTile icon={cat.icon} color={cat.color} /> : <IconTile icon={k.icon} color="#64748b" />}
+      {p.kind === "place" || p.kind === "activity" ? <IconTile icon={cat.icon} color={cat.color} /> : <IconTile icon={k.icon} color={p.kind === "attach" ? "#0ea5e9" : "#64748b"} />}
       <div className="min-w-0 flex-1">
         <p className="text-sm font-bold leading-snug text-ink-800">{p.title}</p>
         <p className="text-[11px] font-semibold text-ink-400">{meta.join(" · ")}</p>
         {p.notes && p.kind !== "note" ? <p className="mt-0.5 line-clamp-2 text-xs text-ink-500">{p.notes}</p> : null}
+        {files || steps.length ? (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {files ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-700">
+                <Paperclip className="h-3 w-3" /> {files === 1 ? "1 archivo" : `${files} archivos`}
+              </span>
+            ) : null}
+            {steps.length ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-bold text-violet-700" title={steps.map((s) => STEP_MODES[s.mode].label).join(" → ")}>
+                Cómo llegar:
+                {steps.slice(0, 5).map((s, n) => {
+                  const Icon = STEP_MODES[s.mode].icon;
+                  return <Icon key={n} className="h-3 w-3" />;
+                })}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
       </div>
       {canEdit ? (
         added ? (
@@ -63,13 +131,20 @@ function Proposal({ p, added, busy, onAdd }: { p: AiProposal; added: boolean; bu
             <Check className="h-3.5 w-3.5" /> Listo
           </span>
         ) : (
-          <button
-            onClick={onAdd}
-            disabled={busy}
-            className="shrink-0 rounded-full bg-ink-900 px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-ink-800 disabled:opacity-60"
-          >
-            {busy ? "…" : p.kind === "place" || p.kind === "activity" ? "Revisar" : "Agregar"}
-          </button>
+          <span className="flex shrink-0 items-center gap-1">
+            {onReview && direct(p) ? (
+              <button onClick={onReview} disabled={busy} className="grid h-8 w-8 place-items-center rounded-full text-ink-400 transition hover:bg-sand-100 hover:text-ink-800" aria-label="Revisar antes de guardar" title="Revisar antes de guardar">
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+            <button
+              onClick={onAdd}
+              disabled={busy}
+              className="rounded-full bg-ink-900 px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-ink-800 disabled:opacity-60"
+            >
+              {busy ? "…" : direct(p) ? "Guardar" : "Revisar"}
+            </button>
+          </span>
         )
       ) : null}
     </motion.div>
@@ -77,7 +152,7 @@ function Proposal({ p, added, busy, onAdd }: { p: AiProposal; added: boolean; bu
 }
 
 export function AssistantView() {
-  const { data, me, save, canEdit } = useTrip();
+  const { data, me, save, canEdit, refresh } = useTrip();
   const toast = useToast();
   const { status, error: statusError } = useAiStatus(data.trip.id);
   const [messages, setMessages] = useState<AiChatMessage[]>(() => loadHistory(data.trip.id));
@@ -88,7 +163,54 @@ export function AssistantView() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const placeEd = useEditor<Place>();
   const actEd = useEditor<Activity>();
-  const pendingMark = useRef<{ msg: number; idx: number } | null>(null);
+  const pendingMark = useRef<{ msg: number; idx: number; p: AiProposal } | null>(null);
+  const { upload, progress } = useUploader();
+  const savePassengers = usePassengerSaver();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [staged, setStaged] = useState<Staged[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const [phase, setPhase] = useState<string | null>(null);
+
+  const addFiles = useCallback(
+    (files: File[]) => {
+      if (!files.length) return;
+      setStaged((prev) => {
+        const room = MAX_FILES - prev.length;
+        if (files.length > room) toast.info(`Puedes adjuntar hasta ${MAX_FILES} archivos por mensaje`);
+        return [
+          ...prev,
+          ...files.slice(0, Math.max(0, room)).map((f, i) => {
+            const file = nameForPasted(f, prev.length + i);
+            return { id: `${Date.now()}-${prev.length + i}-${file.name}`, file, preview: file.type.startsWith("image/") ? URL.createObjectURL(file) : null };
+          }),
+        ];
+      });
+      inputRef.current?.focus();
+    },
+    [toast]
+  );
+  const unstage = (id: string) =>
+    setStaged((prev) => {
+      const x = prev.find((s) => s.id === id);
+      if (x?.preview) URL.revokeObjectURL(x.preview);
+      return prev.filter((s) => s.id !== id);
+    });
+
+  /** Botón "Pegar": capturas del portapapeles */
+  const pasteFromClipboard = async () => {
+    try {
+      const items = await navigator.clipboard.read();
+      const files: File[] = [];
+      for (const item of items) {
+        const type = item.types.find((t) => t.startsWith("image/") || t === "application/pdf");
+        if (type) files.push(new File([await item.getType(type)], "image." + (type.split("/")[1] || "png"), { type }));
+      }
+      if (files.length) addFiles(files);
+      else toast.info("No hay ninguna captura en el portapapeles.");
+    } catch {
+      toast.info("Tu navegador no dejó leer el portapapeles. Usa Ctrl+V (⌘V en Mac) en la caja de texto.");
+    }
+  };
 
   useEffect(() => {
     try {
@@ -116,47 +238,139 @@ export function AssistantView() {
       "¿Qué debo empacar según el clima y las actividades?",
       dest ? `Tips de propinas, transporte y dinero en ${countryName(dest.country_code)}` : "Tips para moverse y pagar en el destino",
     ];
+    // Número par para que la cuadrícula quede pareja
+    if (canEdit) list.splice(4, 1, "¿Cómo llego a mis actividades de mañana desde el hotel?");
     return list;
-  }, [data]);
+  }, [data, canEdit]);
 
-  const send = async (content: string) => {
+  const send = async (content: string, files: File[] = []) => {
     const q = content.trim();
-    if (!q || loading) return;
-    const next: AiChatMessage[] = [...messages.filter((m) => !m.error), { role: "user", content: q }];
-    setMessages(next);
+    if ((!q && !files.length) || loading) return;
     setText("");
     setLoading(true);
+    // 1) Sube los adjuntos (quedan en Boletos aunque Claude no los use)
+    let docs: TripDocument[] = [];
+    if (files.length) {
+      setPhase(files.length > 1 ? `Subiendo ${files.length} archivos…` : "Subiendo tu archivo…");
+      setStaged((prev) => {
+        prev.forEach((x) => x.preview && URL.revokeObjectURL(x.preview));
+        return [];
+      });
+      docs = await upload(files, { category: "other" });
+      if (!docs.length) {
+        setLoading(false);
+        setPhase(null);
+        return;
+      }
+    }
+    const readable = docs.filter((d) => AI_READABLE.includes(d.mime));
+    if (readable.length < docs.length) toast.info(`${docs.length - readable.length} archivo(s) se guardaron en Boletos sin leer (Claude lee PDF, JPG, PNG o WEBP)`);
+    const msg: AiChatMessage = { role: "user", content: q, attachments: docs.map((d) => ({ id: d.id, name: d.label, mime: d.mime })) };
+    if (!msg.attachments?.length) delete msg.attachments;
+    const next: AiChatMessage[] = [...messages.filter((m) => !m.error), msg];
+    setMessages(next);
+    setPhase(readable.length ? (readable.length > 1 ? `Claude está leyendo tus ${readable.length} archivos…` : "Claude está leyendo tu archivo…") : null);
     try {
-      const r = await aiChat(data.trip.id, next);
-      setMessages((m) => [...m, { role: "assistant", content: r.reply, proposals: r.proposals, added: [] }]);
+      const r = await aiChat(data.trip.id, next, readable.map((d) => d.id));
+      const bookings = r.flights?.length || r.trains?.length || r.lodgings?.length ? { flights: r.flights ?? [], trains: r.trains ?? [], lodgings: r.lodgings ?? [], document_ids: r.document_ids } : undefined;
+      setMessages((m) => [...m, { role: "assistant", content: r.reply, proposals: r.proposals, bookings, added: [] }]);
     } catch (e) {
       setMessages((m) => [...m, { role: "assistant", content: (e as Error).message, error: true }]);
     } finally {
       setLoading(false);
+      setPhase(null);
       inputRef.current?.focus();
     }
   };
 
-  const mark = (msg: number, idx: number) =>
-    setMessages((all) => all.map((m, i) => (i === msg ? { ...m, added: [...(m.added ?? []), idx] } : m)));
+  /** Reintenta el último mensaje (con los mismos archivos ya subidos) */
+  const retry = async (last: AiChatMessage) => {
+    const base = messages.filter((m) => !m.error);
+    const next = base[base.length - 1] === last ? base : [...base, last];
+    setMessages(next);
+    setLoading(true);
+    try {
+      const ids = (last.attachments ?? []).filter((a) => AI_READABLE.includes(a.mime)).map((a) => a.id);
+      const r = await aiChat(data.trip.id, next, ids);
+      const bookings = r.flights?.length || r.trains?.length || r.lodgings?.length ? { flights: r.flights ?? [], trains: r.trains ?? [], lodgings: r.lodgings ?? [], document_ids: r.document_ids } : undefined;
+      setMessages((m) => [...m, { role: "assistant", content: r.reply, proposals: r.proposals, bookings, added: [] }]);
+    } catch (e) {
+      setMessages((m) => [...m, { role: "assistant", content: (e as Error).message, error: true }]);
+    } finally {
+      setLoading(false);
+    }
+  };
 
-  const addProposal = async (msg: number, idx: number, p: AiProposal) => {
+  const mark = (msg: number, idx: number) =>
+    setMessages((all) => all.map((m, i) => (i === msg ? { ...m, added: [...new Set([...(m.added ?? []), idx])] } : m)));
+
+  /** Vincula los archivos de la propuesta al registro (y ajusta su categoría) */
+  const linkDocs = async (ids: number[] | undefined, type: EntityType, id: number, label?: string) => {
+    for (const [n, docId] of (ids ?? []).entries()) {
+      const doc = data.documents.find((d) => d.id === docId);
+      if (doc?.entity_type) continue; // ya estaba vinculado a otra cosa
+      try {
+        await api(`files.php?id=${docId}`, {
+          method: "PUT",
+          body: { entity_type: type, entity_id: id, category: DOC_CAT[type] ?? "other", ...(label ? { label: (ids?.length ?? 0) > 1 ? `${label} (${n + 1})` : label } : {}) },
+        });
+      } catch {
+        /* el registro ya existe; el vínculo es opcional */
+      }
+    }
+  };
+
+  /** Guarda una propuesta sin formulario. Devuelve true si se guardó. */
+  const saveDirect = async (p: AiProposal): Promise<boolean> => {
+    if (p.kind === "checklist") await save("checklist", { list: p.list, text: p.title });
+    else if (p.kind === "note") await save("notes", { title: p.title, content: p.notes ?? "" });
+    else if (p.kind === "activity") {
+      const row = await save<Activity>("activities", {
+        title: p.title,
+        category: p.category,
+        day: p.day,
+        start_time: p.start_time,
+        end_time: p.end_time ?? null,
+        address: p.address,
+        notes: p.notes,
+        route: p.route?.length ? serializeRoute({ from: "", steps: p.route }) : null,
+      });
+      await linkDocs(p.document_ids, "activities", row.id, `Entrada · ${p.title}`);
+    } else if (p.kind === "attach" && p.target_type && p.target_id) {
+      const docs = p.document_ids ?? [];
+      if ((p.target_type === "flights" || p.target_type === "trains") && p.passenger) {
+        // El primer archivo es el boleto de esa persona; el resto va al vuelo/tren
+        const own = await savePassengers(p.target_type === "flights" ? "flight" : "train", p.target_id, [
+          { name: p.passenger, seat: p.seat ?? "", car: p.car ?? "", seat_class: "", ticket_number: "", document_id: docs[0] ?? null },
+        ]);
+        await linkDocs(docs.filter((d) => !own.includes(d)), p.target_type, p.target_id);
+      } else {
+        await linkDocs(docs, p.target_type, p.target_id, p.target_type === "activities" ? `Entrada · ${p.title}` : undefined);
+      }
+    } else return false;
+    return true;
+  };
+
+  const addProposal = async (msg: number, idx: number, p: AiProposal, review = false) => {
     if (p.kind === "place") {
-      pendingMark.current = { msg, idx };
+      pendingMark.current = { msg, idx, p };
       placeEd.openNew({ name: p.title, category: p.category, address: p.address, notes: p.notes, destination_id: p.destination_id });
       return;
     }
-    if (p.kind === "activity") {
-      pendingMark.current = { msg, idx };
-      actEd.openNew({ title: p.title, category: p.category, day: p.day ?? undefined, start_time: p.start_time, address: p.address, notes: p.notes });
+    if (p.kind === "activity" && (review || !p.day)) {
+      pendingMark.current = { msg, idx, p };
+      actEd.openNew({ title: p.title, category: p.category, day: p.day ?? undefined, start_time: p.start_time, end_time: p.end_time ?? null, address: p.address, notes: p.notes });
       return;
     }
     setAdding(`${msg}-${idx}`);
     try {
-      if (p.kind === "checklist") await save("checklist", { list: p.list, text: p.title });
-      else await save("notes", { title: p.title, content: p.notes ?? "" });
-      mark(msg, idx);
-      toast.success(p.kind === "checklist" ? "Pendiente agregado" : "Nota guardada");
+      if (await saveDirect(p)) {
+        mark(msg, idx);
+        await refresh();
+        toast.success(
+          p.kind === "checklist" ? "Pendiente agregado" : p.kind === "note" ? "Nota guardada" : p.kind === "activity" ? `Agregado al itinerario · ${fmtDate(p.day!, { weekday: "short", day: "numeric", month: "short" })}` : "Archivo guardado"
+        );
+      }
     } catch (e) {
       toast.error(e);
     } finally {
@@ -164,9 +378,44 @@ export function AssistantView() {
     }
   };
 
-  const onFormSaved = async () => {
-    if (pendingMark.current) mark(pendingMark.current.msg, pendingMark.current.idx);
+  /** "Guardar todo": las propuestas que no necesitan formulario */
+  const saveAll = async (msg: number) => {
+    const m = messages[msg];
+    const todo = (m.proposals ?? []).map((p, j) => [p, j] as const).filter(([p, j]) => direct(p) && !m.added?.includes(j));
+    setAdding(`${msg}-all`);
+    let ok = 0;
+    for (const [p, j] of todo) {
+      try {
+        if (await saveDirect(p)) {
+          mark(msg, j);
+          ok++;
+        }
+      } catch (e) {
+        toast.error(e);
+      }
+    }
+    await refresh();
+    setAdding(null);
+    if (ok) toast.success(ok === 1 ? "1 cosa guardada en tu viaje" : `${ok} cosas guardadas en tu viaje`);
+  };
+
+  const onFormSaved = async (row: unknown) => {
+    const pm = pendingMark.current;
     pendingMark.current = null;
+    if (!pm) return;
+    mark(pm.msg, pm.idx);
+    const id = (row as { id?: number })?.id;
+    if (!id) return;
+    const type: EntityType = pm.p.kind === "place" ? "places" : "activities";
+    await linkDocs(pm.p.document_ids, type, id, `Entrada · ${pm.p.title}`);
+    if (type === "activities" && pm.p.route?.length) {
+      try {
+        await api(`resource.php?type=activities&id=${id}`, { method: "PUT", body: { route: serializeRoute({ from: "", steps: pm.p.route }) } });
+      } catch {
+        /* la ruta es opcional */
+      }
+    }
+    await refresh();
   };
 
   /* ---------------------------- Sin API key ---------------------------- */
@@ -238,7 +487,7 @@ export function AssistantView() {
               <Compass className="h-10 w-10" strokeWidth={1.8} />
             </motion.div>
             <h2 className="mt-4 text-xl font-bold">¿En qué te ayudo, {firstName(me.name)}?</h2>
-            <p className="mt-1 max-w-sm text-sm text-ink-400">Pregunta por restaurantes, planes, qué llevar o cualquier duda del viaje.</p>
+            <p className="mt-1 max-w-sm text-sm text-ink-400">Pregunta por restaurantes, planes o cómo llegar. También puedes adjuntar tus entradas y boletos y decirle en qué día van.</p>
             <div className="mt-6 grid w-full max-w-2xl gap-2 sm:grid-cols-2">
               {suggestions.map((s, i) => (
                 <motion.button
@@ -260,7 +509,19 @@ export function AssistantView() {
             {messages.map((m, i) =>
               m.role === "user" ? (
                 <motion.div key={i} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="flex items-end justify-end gap-2">
-                  <div className="max-w-[85%] whitespace-pre-line rounded-3xl rounded-br-lg bg-ink-900 px-4 py-3 text-[15px] text-white">{m.content}</div>
+                  <div className="flex max-w-[85%] flex-col items-end gap-1.5">
+                    {m.attachments?.length ? (
+                      <div className="flex flex-wrap justify-end gap-1.5">
+                        {m.attachments.map((a) => (
+                          <span key={a.id} className="inline-flex max-w-[14rem] items-center gap-1.5 rounded-2xl bg-white px-3 py-2 text-xs font-semibold text-ink-700 shadow-soft ring-1 ring-ink-900/5">
+                            <DocIcon mime={a.mime} className="h-4 w-4 shrink-0 text-sky-600" />
+                            <span className="truncate">{a.name}</span>
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                    {m.content ? <div className="whitespace-pre-line rounded-3xl rounded-br-lg bg-ink-900 px-4 py-3 text-[15px] text-white">{m.content}</div> : null}
+                  </div>
                   <Avatar name={me.name} color={me.color} size="xs" />
                 </motion.div>
               ) : (
@@ -278,7 +539,7 @@ export function AssistantView() {
                               onClick={() => {
                                 const lastUser = [...messages].reverse().find((x) => x.role === "user");
                                 setMessages((all) => all.slice(0, -2));
-                                if (lastUser) send(lastUser.content);
+                                if (lastUser) void retry(lastUser);
                               }}
                               className="font-bold underline"
                             >
@@ -292,10 +553,32 @@ export function AssistantView() {
                     </div>
                     {m.proposals?.length ? (
                       <div className="mt-2 flex flex-col gap-1.5">
-                        {canEdit ? <p className="px-1 text-[11px] font-bold uppercase tracking-wider text-ink-300">Guárdalo en tu viaje</p> : null}
+                        {canEdit ? (
+                          <div className="flex items-center justify-between gap-2 px-1">
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-ink-300">Guárdalo en tu viaje</p>
+                            {m.proposals.filter((p, j) => direct(p) && !m.added?.includes(j)).length >= 2 ? (
+                              <button onClick={() => saveAll(i)} disabled={adding != null} className="inline-flex items-center gap-1 rounded-full bg-brand-500 px-3 py-1 text-[11px] font-bold text-white shadow-soft transition hover:bg-brand-600 disabled:opacity-60">
+                                {adding === `${i}-all` ? <Spinner className="h-3 w-3" /> : <CheckCheck className="h-3.5 w-3.5" />} Guardar todo
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
                         {m.proposals.map((p, j) => (
-                          <Proposal key={j} p={p} added={!!m.added?.includes(j)} busy={adding === `${i}-${j}`} onAdd={() => addProposal(i, j, p)} />
+                          <Proposal
+                            key={j}
+                            p={p}
+                            added={!!m.added?.includes(j)}
+                            busy={adding === `${i}-${j}` || adding === `${i}-all`}
+                            onAdd={() => addProposal(i, j, p)}
+                            onReview={p.kind === "activity" ? () => addProposal(i, j, p, true) : undefined}
+                          />
                         ))}
+                      </div>
+                    ) : null}
+                    {canEdit && bookingCount(m.bookings) ? (
+                      <div className="mt-2 flex flex-col gap-1.5">
+                        <p className="px-1 text-[11px] font-bold uppercase tracking-wider text-ink-300">Reservas en tus archivos</p>
+                        <BookingResults result={m.bookings!} showFiles={(m.bookings?.document_ids?.length ?? 0) > 1} />
                       </div>
                     ) : null}
                   </div>
@@ -311,7 +594,7 @@ export function AssistantView() {
                   {[0, 1, 2].map((d) => (
                     <motion.span key={d} className="h-2 w-2 rounded-full bg-brand-400" animate={{ y: [0, -5, 0], opacity: [0.5, 1, 0.5] }} transition={{ duration: 0.9, repeat: Infinity, delay: d * 0.15 }} />
                   ))}
-                  <span className="ml-1 text-xs font-medium text-ink-400">Pensando…</span>
+                  <span className="ml-1 text-xs font-medium text-ink-400">{phase ? (progress != null && phase.startsWith("Subiendo") ? `Subiendo… ${progress}%` : phase) : "Pensando…"}</span>
                 </div>
               </motion.div>
             ) : null}
@@ -324,12 +607,87 @@ export function AssistantView() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          send(text);
+          send(text, staged.map((x) => x.file));
+        }}
+        onDragOver={(e) => {
+          if (!canEdit || !e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          if (!canEdit) return;
+          e.preventDefault();
+          setDragging(false);
+          addFiles(Array.from(e.dataTransfer.files));
         }}
         className="sticky bottom-[4.25rem] z-20 -mx-4 mt-auto bg-gradient-to-t from-sand-100 from-75% to-transparent px-4 pb-3 pt-6 sm:mx-0 sm:px-0 lg:bottom-0 lg:pb-6"
       >
-        <div className="flex items-end gap-2 rounded-3xl bg-white p-2 pl-4 shadow-lift ring-1 ring-ink-900/5">
+        <AnimatePresence>
+          {staged.length ? (
+            <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} className="mb-2 flex gap-2 overflow-x-auto px-1 pb-1">
+              {staged.map((x) => (
+                <div key={x.id} className="relative h-16 w-16 shrink-0 overflow-hidden rounded-2xl bg-white shadow-soft ring-1 ring-ink-900/10" title={x.file.name}>
+                  {x.preview ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={x.preview} alt={x.file.name} className="h-full w-full object-cover" />
+                  ) : (
+                    <span className="flex h-full w-full flex-col items-center justify-center gap-0.5 px-1 text-ink-400">
+                      <FileText className="h-6 w-6" />
+                      <span className="w-full truncate text-center text-[9px] font-bold uppercase">{x.file.name.split(".").pop()}</span>
+                    </span>
+                  )}
+                  <button type="button" onClick={() => unstage(x.id)} className="absolute right-1 top-1 grid h-5 w-5 place-items-center rounded-full bg-ink-900/70 text-white" aria-label={`Quitar ${x.file.name}`}>
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+        <div className={cn("flex items-end gap-1.5 rounded-3xl bg-white p-2 shadow-lift ring-1 transition", dragging ? "ring-2 ring-brand-400" : "ring-ink-900/5", canEdit ? "pl-2" : "pl-4")}>
+          {canEdit ? (
+            <>
+              <button
+                type="button"
+                onClick={() => fileInput.current?.click()}
+                disabled={loading}
+                className="grid h-11 w-10 shrink-0 place-items-center rounded-2xl text-ink-400 transition hover:bg-sand-100 hover:text-brand-600 disabled:opacity-50"
+                aria-label="Adjuntar entradas, boletos o capturas"
+                title="Adjuntar entradas, boletos o capturas"
+              >
+                <Paperclip className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                onClick={pasteFromClipboard}
+                disabled={loading}
+                className="hidden h-11 w-10 shrink-0 place-items-center rounded-2xl text-ink-400 transition hover:bg-sand-100 hover:text-brand-600 disabled:opacity-50 sm:grid"
+                aria-label="Pegar captura"
+                title="Pegar captura del portapapeles"
+              >
+                <ClipboardPaste className="h-5 w-5" />
+              </button>
+              <input
+                ref={fileInput}
+                type="file"
+                accept={ACCEPT}
+                multiple
+                hidden
+                onChange={(e) => {
+                  addFiles(Array.from(e.target.files ?? []));
+                  e.target.value = "";
+                }}
+              />
+            </>
+          ) : null}
           <textarea
+            onPaste={(e) => {
+              const files = Array.from(e.clipboardData?.files ?? []);
+              if (!files.length || !canEdit) return;
+              e.preventDefault();
+              addFiles(files);
+            }}
             ref={inputRef}
             value={text}
             onChange={(e) => {
@@ -340,19 +698,21 @@ export function AssistantView() {
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                send(text);
+                send(text, staged.map((x) => x.file));
               }
             }}
             rows={1}
             maxLength={6000}
-            placeholder="Pregúntale algo sobre tu viaje…"
+            placeholder={staged.length ? "¿Qué hago con esto? (p. ej. el sábado 10:00)" : canEdit ? "Pregunta o adjunta una entrada…" : "Pregúntale algo sobre tu viaje…"}
             className="max-h-40 min-h-[44px] flex-1 resize-none bg-transparent py-2.5 text-[15px] text-ink-900 outline-none placeholder:text-ink-300"
           />
-          <Button type="submit" size="icon" className="h-11 w-11 shrink-0 rounded-2xl" disabled={!text.trim() || loading || !status} aria-label="Enviar">
+          <Button type="submit" size="icon" className="h-11 w-11 shrink-0 rounded-2xl" disabled={(!text.trim() && !staged.length) || loading || !status} aria-label="Enviar">
             {loading ? <Spinner className="h-4.5 w-4.5" /> : <ArrowUp className="h-5 w-5" />}
           </Button>
         </div>
-        <p className="mt-1.5 hidden text-center text-[11px] text-ink-300 sm:block">Claude puede equivocarse; confirma horarios y precios importantes.</p>
+        <p className="mt-1.5 hidden text-center text-[11px] text-ink-300 sm:block">
+          {canEdit ? "Adjunta, arrastra o pega (Ctrl+V) entradas y boletos · " : ""}Claude puede equivocarse; confirma horarios y precios importantes.
+        </p>
       </form>
 
       <PlaceForm key={`aip${placeEd.key}`} open={placeEd.open} onClose={placeEd.close} item={placeEd.item} onSaved={onFormSaved} />

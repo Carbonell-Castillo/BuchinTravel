@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { todayISO } from "./dates";
 import type { Category, TrainMode } from "./types";
+import type { RouteStep } from "./route";
 
 export interface AiStatus {
   model: string;
@@ -13,23 +14,55 @@ export interface AiStatus {
 }
 
 export interface AiProposal {
-  kind: "place" | "activity" | "checklist" | "note";
+  kind: "place" | "activity" | "checklist" | "note" | "attach";
   title: string;
   category: Category;
   day: string | null;
   start_time: string | null;
+  end_time?: string | null;
   address: string | null;
   notes: string | null;
   list: "todo" | "packing";
   destination_id: number | null;
+  /** Archivos adjuntos que pertenecen a esta propuesta */
+  document_ids?: number[];
+  /** "attach": registro existente donde se guardan los archivos */
+  target_type?: "activities" | "flights" | "trains" | "lodgings" | "places" | null;
+  target_id?: number | null;
+  passenger?: string | null;
+  seat?: string | null;
+  car?: string | null;
+  /** Pasos para llegar (actividades) */
+  route?: RouteStep[];
 }
+
+export interface AiChatAttachment {
+  id: number;
+  name: string;
+  mime: string;
+}
+
+/** Vuelos, trenes y hospedajes que Claude encontró en los adjuntos del chat */
+export type AiBookings = Pick<AiExtraction, "flights" | "trains" | "lodgings" | "document_ids">;
 
 export interface AiChatMessage {
   role: "user" | "assistant";
   content: string;
+  /** Archivos que el usuario adjuntó a este mensaje */
+  attachments?: AiChatAttachment[];
   proposals?: AiProposal[];
+  bookings?: AiBookings;
   added?: number[]; // índices de propuestas ya agregadas
   error?: boolean;
+}
+
+export interface AiPassenger {
+  name: string;
+  seat: string;
+  car: string;
+  seat_class: string;
+  ticket_number: string;
+  document_id: number | null;
 }
 
 export interface AiExtraction {
@@ -52,7 +85,8 @@ export interface AiExtraction {
     booking_ref: string;
     baggage: string;
     notes: string;
-    document_id?: number;
+    passengers?: AiPassenger[];
+    document_id?: number | null;
   }[];
   trains?: {
     mode: TrainMode;
@@ -70,7 +104,8 @@ export interface AiExtraction {
     seat_class: string;
     booking_ref: string;
     notes: string;
-    document_id?: number;
+    passengers?: AiPassenger[];
+    document_id?: number | null;
   }[];
   lodgings: {
     name: string;
@@ -82,9 +117,9 @@ export interface AiExtraction {
     cost: number | null;
     currency: string;
     notes: string;
-    document_id?: number;
+    document_id?: number | null;
   }[];
-  entries: { title: string; category: Category; day: string | null; start_time: string | null; address: string; notes: string; document_id?: number }[];
+  entries: { title: string; category: Category; day: string | null; start_time: string | null; address: string; notes: string; document_id?: number | null }[];
 }
 
 export interface AiPlaceInfo {
@@ -95,15 +130,28 @@ export interface AiPlaceInfo {
 
 export const AI_MODEL_LABEL = "Claude Sonnet";
 
-export function aiChat(tripId: number, messages: AiChatMessage[]) {
-  return api<{ reply: string; proposals: AiProposal[] }>("ai.php?action=chat", {
+export function aiChat(tripId: number, messages: AiChatMessage[], documentIds: number[] = []) {
+  return api<{ reply: string; proposals: AiProposal[] } & Partial<AiBookings>>("ai.php?action=chat", {
     method: "POST",
     body: {
       trip_id: tripId,
       today: todayISO(),
-      messages: messages.filter((m) => !m.error).map((m) => ({ role: m.role, content: m.content })),
+      // Los archivos de mensajes anteriores van como texto (solo el último mensaje lleva los archivos)
+      messages: messages
+        .filter((m) => !m.error)
+        .map((m) => ({
+          role: m.role,
+          content: (m.attachments?.length ? `(Adjunté: ${m.attachments.map((a) => a.name).join(", ")})
+` : "") + (m.content || (m.attachments?.length ? "Guarda esto en el viaje." : "")),
+        })),
+      document_ids: documentIds,
     },
   });
+}
+
+/** Pasos para llegar a una actividad, sugeridos por Claude */
+export function aiRoute(tripId: number, activityId: number, from?: string) {
+  return api<{ from: string; tip: string; steps: RouteStep[] }>("ai.php?action=route", { method: "POST", body: { trip_id: tripId, activity_id: activityId, from: from ?? "" } });
 }
 
 export function aiExtract(tripId: number, documents: number | number[]) {

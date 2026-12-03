@@ -7,8 +7,8 @@ import { api, documentUrl } from "@/lib/api";
 import { countryName } from "@/lib/countries";
 import { fmtDate, parseUTC, relativeTime } from "@/lib/dates";
 import { DOC_CATEGORIES } from "@/lib/theme";
-import { bytes, cn } from "@/lib/format";
-import type { DocCategory, EntityType, TripDocument } from "@/lib/types";
+import { bytes, cn, firstName } from "@/lib/format";
+import type { DocCategory, EntityType, Pass, TripDocument } from "@/lib/types";
 import { EmptyState, Segmented, SectionHeader } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Field";
@@ -30,11 +30,26 @@ function useLinkOptions() {
   return [
     { group: "Vuelos", icon: Plane, type: "flights" as EntityType, items: data.flights.map((f) => ({ id: f.id, label: `${f.flight_number ?? ""} ${f.from_code} → ${f.to_code} · ${fmtDate(f.depart_at.slice(0, 10))}`.trim() })) },
     { group: "Trenes y traslados", icon: TrainFront, type: "trains" as EntityType, items: (data.trains ?? []).map((t) => ({ id: t.id, label: `${t.number ?? ""} ${shortStation(t.from_station)} → ${shortStation(t.to_station)} · ${fmtDate(t.depart_at.slice(0, 10))}`.trim() })) },
+    {
+      group: "Boletos por persona",
+      icon: Ticket,
+      type: "passes" as EntityType,
+      items: (data.passes ?? []).map((p) => ({ id: p.id, label: `${passLabel(data, p)}` })),
+    },
     { group: "Hospedaje", icon: BedDouble, type: "lodgings" as EntityType, items: data.lodgings.map((l) => ({ id: l.id, label: l.name })) },
     { group: "Lugares", icon: MapPin, type: "places" as EntityType, items: data.places.map((p) => ({ id: p.id, label: p.name })) },
     { group: "Actividades", icon: CalendarDays, type: "activities" as EntityType, items: data.activities.map((a) => ({ id: a.id, label: `${a.title} · ${fmtDate(a.day)}` })) },
     { group: "Destinos", icon: Earth, type: "destinations" as EntityType, items: data.destinations.map((d) => ({ id: d.id, label: d.city || countryName(d.country_code) })) },
   ].filter((g) => g.items.length);
+}
+
+/** "Ana · NRT → ICN" / "Ana · Tokio → Kioto" */
+function passLabel(data: ReturnType<typeof useTrip>["data"], p: Pass): string {
+  const who = firstName(p.name || data.members.find((m) => m.id === p.member_id)?.name || "Pasajero");
+  const f = p.flight_id ? data.flights.find((x) => x.id === p.flight_id) : undefined;
+  const t = p.train_id ? (data.trains ?? []).find((x) => x.id === p.train_id) : undefined;
+  const what = f ? `${f.from_code} → ${f.to_code}` : t ? `${shortStation(t.from_station)} → ${shortStation(t.to_station)}` : "";
+  return [who, what].filter(Boolean).join(" · ");
 }
 
 function DocCatIcon({ c, className = "h-4 w-4" }: { c: DocCategory; className?: string }) {
@@ -59,6 +74,10 @@ function linkLabel(data: ReturnType<typeof useTrip>["data"], d: TripDocument): {
     case "trains": {
       const t = (data.trains ?? []).find((x) => x.id === d.entity_id);
       return t ? { icon: trainMode(t).icon, text: `${shortStation(t.from_station)} → ${shortStation(t.to_station)}` } : null;
+    }
+    case "passes": {
+      const p = (data.passes ?? []).find((x) => x.id === d.entity_id);
+      return p ? { icon: Ticket, text: passLabel(data, p) } : null;
     }
     case "lodgings":
       return { icon: BedDouble, text: data.lodgings.find((x) => x.id === d.entity_id)?.name ?? "" };

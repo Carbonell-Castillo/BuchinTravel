@@ -101,6 +101,11 @@ switch ($method) {
         require_trip_role($tripId, $user, 'editor');
         // Los documentos adjuntos se conservan, solo se desvinculan
         q('UPDATE documents SET entity_type = NULL, entity_id = NULL WHERE trip_id = ? AND entity_type = ? AND entity_id = ?', [$tripId, $type, $id]);
+        // Los boletos por persona se borran con su vuelo/tren: sus archivos pasan al vuelo/tren… que también se va, así que quedan sueltos
+        if ($type === 'flights' || $type === 'trains') {
+            $col = $type === 'flights' ? 'flight_id' : 'train_id';
+            q("UPDATE documents SET entity_type = NULL, entity_id = NULL WHERE trip_id = ? AND entity_type = 'passes' AND entity_id IN (SELECT id FROM passes WHERE `$col` = ?)", [$tripId, $id]);
+        }
         q("DELETE FROM `$table` WHERE id = ?", [$id]);
         log_activity($tripId, $uid, 'delete', $type, $id, "eliminó {$def['noun']} «{$def['describe']($row)}»");
         json_out(['ok' => true]);

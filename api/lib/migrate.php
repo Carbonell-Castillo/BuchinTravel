@@ -9,7 +9,7 @@
  */
 declare(strict_types=1);
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 function schema_version_file(): string
 {
@@ -40,6 +40,7 @@ function maybe_migrate(PDO $pdo): void
         migrate_v2($pdo);
         migrate_v3($pdo);
         migrate_v4($pdo);
+        migrate_v5($pdo);
     } catch (Throwable $e) {
         error_log('[BuchinTravel] Migración fallida: ' . $e->getMessage());
         return;
@@ -113,4 +114,35 @@ CREATE TABLE IF NOT EXISTS trains (
   CONSTRAINT fk_trains_trip FOREIGN KEY (trip_id) REFERENCES trips(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 SQL);
+}
+
+/** v5: boletos por persona (pases) en vuelos y trenes + guía de cómo llegar en actividades */
+function migrate_v5(PDO $pdo): void
+{
+    $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS passes (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  trip_id INT UNSIGNED NOT NULL,
+  flight_id INT UNSIGNED NULL,
+  train_id INT UNSIGNED NULL,
+  member_id INT UNSIGNED NULL,
+  name VARCHAR(80) NULL,
+  seat VARCHAR(20) NULL,
+  car VARCHAR(20) NULL,
+  seat_class VARCHAR(40) NULL,
+  ticket_number VARCHAR(40) NULL,
+  booking_ref VARCHAR(40) NULL,
+  notes TEXT NULL,
+  created_by INT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  KEY idx_passes_trip (trip_id),
+  CONSTRAINT fk_passes_trip FOREIGN KEY (trip_id) REFERENCES trips(id) ON DELETE CASCADE,
+  CONSTRAINT fk_passes_flight FOREIGN KEY (flight_id) REFERENCES flights(id) ON DELETE CASCADE,
+  CONSTRAINT fk_passes_train FOREIGN KEY (train_id) REFERENCES trains(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+    if (!column_exists($pdo, 'activities', 'route')) {
+        $pdo->exec('ALTER TABLE activities ADD COLUMN route TEXT NULL AFTER notes');
+    }
 }

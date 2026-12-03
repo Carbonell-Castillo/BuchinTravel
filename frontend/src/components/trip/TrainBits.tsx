@@ -12,6 +12,7 @@ import { destinationOn } from "@/lib/trip";
 import type { Train } from "@/lib/types";
 import { useNow } from "@/components/ui/hooks";
 import { Attachments } from "./Attachments";
+import { Passengers } from "./Passengers";
 import { CopyChip } from "./cards";
 import { useTrip } from "./TripContext";
 
@@ -142,6 +143,7 @@ export function TrainCard({ train, onEdit, compact }: { train: Train; onEdit?: (
               {train.booking_ref ? <CopyChip value={train.booking_ref} label="Reserva" /> : null}
               <Attachments entityType="trains" entityId={train.id} category="transport" compact className="ml-auto" />
             </div>
+            <Passengers kind="train" parentId={train.id} />
           </div>
           {/* Acciones */}
           <div className="grid grid-cols-2 divide-x divide-ink-900/5 border-t border-ink-900/5">

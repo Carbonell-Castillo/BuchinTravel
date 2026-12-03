@@ -104,7 +104,7 @@ function TripInner() {
       const b = await api<TripBundle>(`trips.php?id=${tripId}`);
       loaded.current = true;
       // trains puede faltar si el servidor aún no tiene la versión con trenes
-      setData({ ...b, trains: b.trains ?? [] });
+      setData({ ...b, trains: b.trains ?? [], passes: b.passes ?? [] });
     } catch (e) {
       const a = e as ApiError;
       // Sin acceso: pantalla de error. Fallo de red con datos ya cargados: se conservan.

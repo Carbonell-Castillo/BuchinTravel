@@ -150,10 +150,26 @@ export interface Activity extends Row {
   cost: number | null;
   done: boolean;
   notes: string | null;
+  /** Guía de cómo llegar (JSON de RouteGuide, ver lib/route.ts) */
+  route?: string | null;
+}
+
+/** Boleto de una persona en un vuelo o tren (asiento, coche y su propio archivo) */
+export interface Pass extends Row {
+  flight_id: number | null;
+  train_id: number | null;
+  member_id: number | null;
+  name: string | null;
+  seat: string | null;
+  car: string | null;
+  seat_class: string | null;
+  ticket_number: string | null;
+  booking_ref: string | null;
+  notes: string | null;
 }
 
 export type DocCategory = "flight" | "lodging" | "entry" | "transport" | "insurance" | "id" | "other";
-export type EntityType = "flights" | "trains" | "lodgings" | "places" | "activities" | "destinations";
+export type EntityType = "flights" | "trains" | "passes" | "lodgings" | "places" | "activities" | "destinations";
 
 export interface TripDocument {
   id: number;
@@ -227,6 +243,8 @@ export interface TripBundle {
   flights: Flight[];
   /** Puede faltar si la API aún no se actualiza */
   trains: Train[];
+  /** Boletos por persona (puede faltar si la API aún no se actualiza) */
+  passes: Pass[];
   lodgings: Lodging[];
   places: Place[];
   activities: Activity[];
@@ -243,6 +261,7 @@ export type ResourceType =
   | "destinations"
   | "flights"
   | "trains"
+  | "passes"
   | "lodgings"
   | "places"
   | "activities"

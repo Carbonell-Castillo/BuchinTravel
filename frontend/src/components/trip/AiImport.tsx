@@ -2,22 +2,16 @@
 
 import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
-import { BedDouble, Camera, Check, ClipboardPaste, Files, type LucideIcon, Plane, Plus, Sparkles, TrainFront, Upload, X } from "lucide-react";
-import { IconTile } from "@/components/ui/Bits";
+import { Camera, ClipboardPaste, Files, Plus, Sparkles, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "@/lib/api";
 import { aiExtract, useAiStatus, type AiExtraction } from "@/lib/ai";
-import { fmtDateTime, fmtDate, fmtTime } from "@/lib/dates";
-import { CATEGORIES } from "@/lib/theme";
-import type { Activity, DocCategory, EntityType, Flight, Lodging, TripDocument, Train } from "@/lib/types";
+import type { DocCategory, TripDocument } from "@/lib/types";
 import { Button } from "@/components/ui/Button";
 import { Sheet } from "@/components/ui/Sheet";
 import { ACCEPT, DocIcon, useUploader } from "./Attachments";
 import { bytes, cn } from "@/lib/format";
 import { useToast } from "@/components/ui/Toast";
-import { ActivityForm, FlightForm, LodgingForm, TrainForm } from "./forms";
-import { TRAIN_MODES } from "@/lib/trains";
-import { useEditor } from "./useEditor";
+import { BookingResults, bookingCount } from "./BookingResults";
 import { useTrip } from "./TripContext";
 
 /** Formatos que Claude puede leer */
@@ -37,27 +31,6 @@ function Thinking({ label }: { label: string }) {
       <p className="font-bold text-ink-800">{label}</p>
       <p className="max-w-xs text-sm text-ink-400">Esto toma unos segundos. Claude revisa fechas, horarios, códigos y confirmaciones.</p>
     </div>
-  );
-}
-
-function Row({ icon, color, title, subtitle, done, onCreate }: { icon: LucideIcon; color: string; title: string; subtitle: string; done: boolean; onCreate: () => void }) {
-  return (
-    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="flex items-center gap-3 rounded-2xl bg-sand-50 p-3 ring-1 ring-ink-900/5">
-      <IconTile icon={icon} color={color} size="md" tone="white" className="h-11 w-11" />
-      <div className="min-w-0 flex-1">
-        <p className="truncate font-bold text-ink-800">{title}</p>
-        <p className="truncate text-xs text-ink-400">{subtitle}</p>
-      </div>
-      {done ? (
-        <span className="flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">
-          <Check className="h-3.5 w-3.5" /> Agregado
-        </span>
-      ) : (
-        <Button size="sm" onClick={onCreate}>
-          Revisar y agregar
-        </Button>
-      )}
-    </motion.div>
   );
 }
 
@@ -86,7 +59,7 @@ const isReadable = (f: File) => AI_READABLE.includes(f.type);
  * Cada registro queda vinculado al archivo de donde salió.
  */
 export function useAiImport() {
-  const { data, refresh } = useTrip();
+  const { data } = useTrip();
   const toast = useToast();
   const { status } = useAiStatus(data.trip.id);
   const { upload, progress } = useUploader();
@@ -100,14 +73,6 @@ export function useAiImport() {
   const [result, setResult] = useState<AiExtraction | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<Set<string>>(new Set());
-  const linked = useRef<Set<number>>(new Set());
-
-  const flightEd = useEditor<Flight>();
-  const lodgingEd = useEditor<Lodging>();
-  const trainEd = useEditor<Train>();
-  const actEd = useEditor<Activity>();
-  const current = useRef<{ key: string; doc: number | undefined } | null>(null);
   const picking = open && !busy && !result && !error;
 
   const add = useCallback(
@@ -140,8 +105,6 @@ export function useAiImport() {
     });
     setResult(null);
     setError(null);
-    setDone(new Set());
-    linked.current = new Set();
   }, []);
 
   // Ctrl+V / ⌘V con la hoja abierta: pega capturas o archivos copiados
@@ -174,11 +137,9 @@ export function useAiImport() {
   };
 
   const extract = useCallback(
-    async (docIds: number[], alreadyLinked: number[] = []) => {
+    async (docIds: number[]) => {
       setResult(null);
       setError(null);
-      setDone(new Set());
-      linked.current = new Set(alreadyLinked);
       setBusy(docIds.length > 1 ? `Claude está leyendo tus ${docIds.length} archivos…` : "Claude está leyendo tu documento…");
       try {
         setResult(await aiExtract(data.trip.id, docIds));
@@ -196,10 +157,9 @@ export function useAiImport() {
     async (docId: number) => {
       reset();
       setOpen(true);
-      const doc = data.documents.find((d) => d.id === docId);
-      await extract([docId], doc?.entity_type ? [docId] : []);
+      await extract([docId]);
     },
-    [data.documents, extract, reset]
+    [extract, reset]
   );
 
   /** Abre la hoja para elegir, arrastrar o pegar archivos */
@@ -231,26 +191,8 @@ export function useAiImport() {
     await extract(readable.map((d) => d.id));
   };
 
-  const savedAs = async (type: EntityType, row: unknown) => {
-    const cur = current.current;
-    if (cur) setDone((s) => new Set(s).add(cur.key));
-    const id = (row as { id?: number })?.id;
-    const docId = cur?.doc ?? result?.document_id;
-    if (docId && id && !linked.current.has(docId)) {
-      linked.current.add(docId);
-      try {
-        await api(`files.php?id=${docId}`, { method: "PUT", body: { entity_type: type, entity_id: id } });
-        await refresh();
-      } catch {
-        /* el registro ya se creó; el vínculo es opcional */
-      }
-    }
-  };
-
-  const trainsFound = result?.trains ?? [];
-  const total = result ? result.flights.length + trainsFound.length + result.lodgings.length + result.entries.length : 0;
+  const total = bookingCount(result);
   const many = (result?.document_ids?.length ?? 1) > 1;
-  const docName = (id?: number) => data.documents.find((d) => d.id === id)?.label;
   const unavailable = status && !status.available;
 
   const onFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -370,75 +312,7 @@ export function useAiImport() {
         ) : result ? (
           total ? (
             <div className="flex flex-col gap-2.5 pb-2">
-              {result.flights.map((f, i) => (
-                <Row
-                  key={`f${i}`}
-                  icon={Plane}
-                  color="#0ea5e9"
-                  title={`${f.from_code || "?"} → ${f.to_code || "?"} ${f.flight_number ? `· ${f.flight_number}` : ""}`}
-                  subtitle={[f.airline, f.depart_at ? fmtDateTime(f.depart_at.replace("T", " ")) : "", f.seats ? `Asientos ${f.seats}` : "", many ? docName(f.document_id) : ""].filter(Boolean).join(" · ")}
-                  done={done.has(`f${i}`)}
-                  onCreate={() => {
-                    current.current = { key: `f${i}`, doc: f.document_id };
-                    const { document_id: _doc, ...rest } = f;
-                    void _doc;
-                    flightEd.openNew({ ...rest, notes: f.notes || null, depart_at: f.depart_at ?? undefined, arrive_at: f.arrive_at });
-                  }}
-                />
-              ))}
-              {trainsFound.map((t, i) => (
-                <Row
-                  key={`t${i}`}
-                  icon={TRAIN_MODES[t.mode]?.icon ?? TrainFront}
-                  color={TRAIN_MODES[t.mode]?.color ?? "#059669"}
-                  title={`${t.from_station || "?"} → ${t.to_station || "?"}${t.number ? ` · ${t.number}` : ""}`}
-                  subtitle={[t.operator, t.depart_at ? fmtDateTime(t.depart_at.replace("T", " ")) : "", t.seats ? `Asientos ${t.seats}` : "", many ? docName(t.document_id) : ""].filter(Boolean).join(" · ")}
-                  done={done.has(`t${i}`)}
-                  onCreate={() => {
-                    current.current = { key: `t${i}`, doc: t.document_id };
-                    const { document_id: _doc, ...rest } = t;
-                    void _doc;
-                    trainEd.openNew({ ...rest, notes: t.notes || null, depart_at: t.depart_at ?? undefined, arrive_at: t.arrive_at });
-                  }}
-                />
-              ))}
-              {result.lodgings.map((l, i) => (
-                <Row
-                  key={`l${i}`}
-                  icon={BedDouble}
-                  color="#2563eb"
-                  title={l.name}
-                  subtitle={[l.check_in ? `Entrada ${fmtDate(l.check_in.slice(0, 10))}` : "", l.check_out ? `Salida ${fmtDate(l.check_out.slice(0, 10))}` : "", l.confirmation, many ? docName(l.document_id) : ""].filter(Boolean).join(" · ")}
-                  done={done.has(`l${i}`)}
-                  onCreate={() => {
-                    current.current = { key: `l${i}`, doc: l.document_id };
-                    lodgingEd.openNew({
-                      name: l.name,
-                      address: l.address || null,
-                      check_in: l.check_in,
-                      check_out: l.check_out,
-                      confirmation: l.confirmation || null,
-                      phone: l.phone || null,
-                      cost: l.cost != null && (!l.currency || l.currency === data.trip.currency) ? l.cost : null,
-                      notes: [l.notes, l.cost != null && l.currency && l.currency !== data.trip.currency ? `Costo: ${l.cost} ${l.currency}` : ""].filter(Boolean).join("\n") || null,
-                    });
-                  }}
-                />
-              ))}
-              {result.entries.map((en, i) => (
-                <Row
-                  key={`e${i}`}
-                  icon={(CATEGORIES[en.category] ?? CATEGORIES.tour).icon}
-                  color={(CATEGORIES[en.category] ?? CATEGORIES.tour).color}
-                  title={en.title}
-                  subtitle={[en.day ? fmtDate(en.day, { weekday: "short", day: "numeric", month: "short" }) : "Sin fecha", en.start_time ? fmtTime(en.start_time) : "", en.notes, many ? docName(en.document_id) : ""].filter(Boolean).join(" · ")}
-                  done={done.has(`e${i}`)}
-                  onCreate={() => {
-                    current.current = { key: `e${i}`, doc: en.document_id };
-                    actEd.openNew({ title: en.title, category: en.category, day: en.day ?? undefined, start_time: en.start_time, address: en.address || null, notes: en.notes || null });
-                  }}
-                />
-              ))}
+              <BookingResults key={result.document_ids?.join("-") ?? result.document_id} result={result} showFiles={many} />
               <p className="mt-1 px-1 text-xs text-ink-400">Revisa cada dato antes de guardar. Cada archivo queda vinculado al registro que sale de él.</p>
             </div>
           ) : (
@@ -448,10 +322,6 @@ export function useAiImport() {
           pickerBody
         )}
       </Sheet>
-      <FlightForm key={`aif${flightEd.key}`} open={flightEd.open} onClose={flightEd.close} item={flightEd.item} onSaved={(row) => savedAs("flights", row)} />
-      <TrainForm key={`ait${trainEd.key}`} open={trainEd.open} onClose={trainEd.close} item={trainEd.item} onSaved={(row) => savedAs("trains", row)} />
-      <LodgingForm key={`ail${lodgingEd.key}`} open={lodgingEd.open} onClose={lodgingEd.close} item={lodgingEd.item} onSaved={(row) => savedAs("lodgings", row)} />
-      <ActivityForm key={`aia${actEd.key}`} open={actEd.open} onClose={actEd.close} item={actEd.item} onSaved={(row) => savedAs("activities", row)} />
     </>
   );
 

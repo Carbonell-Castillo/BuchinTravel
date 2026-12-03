@@ -93,6 +93,33 @@ return [
             trim(($r['number'] ?? '') . ' ' . $r['from_station'] . ' → ' . $r['to_station']),
     ],
 
+    'passes' => [
+        'table'  => 'passes',
+        'noun'   => 'el boleto',
+        'order'  => 'id',
+        'fields' => [
+            'flight_id'     => ['type' => 'ref', 'table' => 'flights'],
+            'train_id'      => ['type' => 'ref', 'table' => 'trains'],
+            'member_id'     => ['type' => 'member'],
+            'name'          => ['type' => 'string', 'max' => 80],
+            'seat'          => ['type' => 'string', 'max' => 20, 'upper' => true],
+            'car'           => ['type' => 'string', 'max' => 20],
+            'seat_class'    => ['type' => 'string', 'max' => 40],
+            'ticket_number' => ['type' => 'string', 'max' => 40],
+            'booking_ref'   => ['type' => 'string', 'max' => 40, 'upper' => true],
+            'notes'         => ['type' => 'text'],
+        ],
+        'validate' => static function (array $r): void {
+            if (empty($r['flight_id']) === empty($r['train_id'])) {
+                fail('El boleto debe pertenecer a un vuelo o a un tren', 422, ['field' => 'flight_id']);
+            }
+            if (empty($r['member_id']) && trim((string) ($r['name'] ?? '')) === '') {
+                fail('Falta el nombre del pasajero', 422, ['field' => 'name']);
+            }
+        },
+        'describe' => static fn (array $r): string => 'de ' . (trim((string) ($r['name'] ?? '')) ?: 'un pasajero'),
+    ],
+
     'lodgings' => [
         'table'  => 'lodgings',
         'noun'   => 'el hospedaje',
@@ -163,7 +190,17 @@ return [
             'cost'       => ['type' => 'decimal'],
             'done'       => ['type' => 'bool'],
             'notes'      => ['type' => 'text'],
+            // Guía de cómo llegar: JSON {"from": "...", "steps": [{mode, from, to, line, minutes, notes}]}
+            'route'      => ['type' => 'text'],
         ],
+        'validate' => static function (array $r): void {
+            if (isset($r['route']) && $r['route'] !== null && $r['route'] !== '') {
+                $j = json_decode((string) $r['route'], true);
+                if (!is_array($j) || !isset($j['steps']) || !is_array($j['steps']) || count($j['steps']) > 30 || strlen((string) $r['route']) > 15000) {
+                    fail('La guía de cómo llegar no es válida', 422, ['field' => 'route']);
+                }
+            }
+        },
         'toggles'  => ['done' => ['completó', 'reabrió']],
         'describe' => static fn (array $r): string => $r['title'] . ' (' . $r['day'] . ')',
     ],
