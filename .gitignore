@@ -2,6 +2,7 @@ node_modules/
 build/
 .env
 api/config.local.php
+api/config.mail.php
 api/vendor/
 api/storage/*
 !api/storage/.htaccess

@@ -9,7 +9,7 @@
  */
 declare(strict_types=1);
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 function schema_version_file(): string
 {
@@ -43,6 +43,7 @@ function maybe_migrate(PDO $pdo): void
         migrate_v5($pdo);
         migrate_v6($pdo);
         migrate_v7($pdo);
+        migrate_v8($pdo);
     } catch (Throwable $e) {
         error_log('[BuchinTravel] Migración fallida: ' . $e->getMessage());
         return;
@@ -191,4 +192,23 @@ function migrate_v7(PDO $pdo): void
     if (!column_exists($pdo, 'trips', 'budget')) {
         $pdo->exec('ALTER TABLE trips ADD COLUMN budget DECIMAL(12,2) NULL AFTER currency');
     }
+}
+
+/** v8: recuperar contraseña (enlaces de un solo uso que vencen en 60 min) */
+function migrate_v8(PDO $pdo): void
+{
+    $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS password_resets (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNSIGNED NOT NULL,
+  token_hash CHAR(64) NOT NULL,
+  ip VARCHAR(45) NULL,
+  expires_at DATETIME NOT NULL,
+  used_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_reset_token (token_hash),
+  KEY idx_reset_user (user_id, created_at),
+  CONSTRAINT fk_reset_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
 }

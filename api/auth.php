@@ -6,10 +6,14 @@
  *   GET  auth.php?action=me
  *   POST auth.php?action=logout
  *   POST auth.php?action=update    {name?, color?, current_password?, new_password?}
+ *   POST auth.php?action=forgot    {email}            → envía el enlace para restablecer (responde igual exista o no)
+ *   GET  auth.php?action=reset_check&token=…          → ¿el enlace sigue vigente?
+ *   POST auth.php?action=reset     {token, password}  → cambia la contraseña, cierra sesiones e inicia sesión
  */
 declare(strict_types=1);
 
 require __DIR__ . '/lib/bootstrap.php';
+require_once __DIR__ . '/lib/mail.php';
 
 const USER_COLORS = ['coral', 'ocean', 'lime', 'violet', 'amber', 'rose', 'teal', 'sky'];
 
@@ -163,6 +167,127 @@ if ($action === 'update' && $method === 'POST') {
     }
     $fresh = q_one('SELECT * FROM users WHERE id = ?', [$user['id']]);
     json_out(['user' => public_user($fresh)]);
+}
+
+/* ------------------------- Recuperar contraseña ------------------------- */
+
+const RESET_TTL_MIN = 60;
+
+/** Dirección del sitio para los enlaces del correo */
+function site_url(): string
+{
+    $u = rtrim((string) config('app_url'), '/');
+    if ($u !== '') {
+        return $u;
+    }
+    $origin = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
+    if (preg_match('#^https?://[a-z0-9.\-:]+$#i', $origin)) {
+        return $origin;
+    }
+    $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https';
+    return ($https ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost');
+}
+
+function reset_row(string $token): ?array
+{
+    if (!preg_match('/^[a-f0-9]{64}$/', $token)) {
+        return null;
+    }
+    return q_one(
+        'SELECT r.*, u.email, u.name FROM password_resets r JOIN users u ON u.id = r.user_id
+         WHERE r.token_hash = ? AND r.used_at IS NULL AND r.expires_at > UTC_TIMESTAMP()',
+        [hash('sha256', $token)]
+    );
+}
+
+/** "bruce@gmail.com" → "br•••@gmail.com" */
+function mask_email(string $email): string
+{
+    [$u, $d] = array_pad(explode('@', $email, 2), 2, '');
+    return mb_substr($u, 0, 2) . str_repeat('•', max(1, min(5, mb_strlen($u) - 2))) . '@' . $d;
+}
+
+if ($action === 'forgot' && $method === 'POST') {
+    $b = body();
+    $email = clean_email($b['email'] ?? '');
+    $ip = client_ip();
+    // Límite: 5 solicitudes por IP y 3 por cuenta cada hora
+    $byIp = (int) (q_one('SELECT COUNT(*) n FROM password_resets WHERE ip = ? AND created_at > UTC_TIMESTAMP() - INTERVAL 1 HOUR', [$ip])['n'] ?? 0);
+    if ($byIp >= 5) {
+        fail('Demasiadas solicitudes. Espera un rato e intenta de nuevo.', 429);
+    }
+    $user = q_one('SELECT * FROM users WHERE email = ?', [$email]);
+    if ($user) {
+        $recent = (int) (q_one('SELECT COUNT(*) n FROM password_resets WHERE user_id = ? AND created_at > UTC_TIMESTAMP() - INTERVAL 1 HOUR', [$user['id']])['n'] ?? 0);
+        if ($recent < 3) {
+            $token = bin2hex(random_bytes(32));
+            q('INSERT INTO password_resets (user_id, token_hash, ip, expires_at) VALUES (?, ?, ?, UTC_TIMESTAMP() + INTERVAL ' . RESET_TTL_MIN . ' MINUTE)', [$user['id'], hash('sha256', $token), $ip]);
+            $url = site_url() . '/reset/?token=' . $token;
+            $first = explode(' ', trim((string) $user['name']))[0];
+            $sent = send_mail(
+                $email,
+                'Restablece tu contraseña de BuchinTravel',
+                mail_layout(
+                    "Hola, {$first}",
+                    "Recibimos una solicitud para cambiar la contraseña de tu cuenta.\nToca el botón para elegir una nueva. El enlace vence en " . RESET_TTL_MIN . ' minutos y solo se puede usar una vez.',
+                    'Elegir nueva contraseña',
+                    $url,
+                    "Si no lo pediste tú, ignora este correo: tu contraseña sigue igual."
+                ),
+                "Hola, {$first}:\n\nPara elegir una nueva contraseña de BuchinTravel abre este enlace (vence en " . RESET_TTL_MIN . " minutos):\n{$url}\n\nSi no lo pediste tú, ignora este correo."
+            );
+            if (!$sent) {
+                error_log('[BuchinTravel] No se pudo enviar el correo de recuperación (modo ' . mail_mode() . ')');
+                if (config('debug')) {
+                    error_log("[BuchinTravel] Enlace de recuperación (debug): {$url}");
+                }
+            }
+        }
+    }
+    if (random_int(1, 20) === 1) {
+        q('DELETE FROM password_resets WHERE created_at < UTC_TIMESTAMP() - INTERVAL 7 DAY');
+    }
+    // Siempre la misma respuesta: no revela si el correo tiene cuenta
+    json_out(['ok' => true]);
+}
+
+if ($action === 'reset_check' && $method === 'GET') {
+    $row = reset_row((string) ($_GET['token'] ?? ''));
+    if (!$row) {
+        fail('El enlace ya no es válido: venció o ya se usó. Pide uno nuevo.', 410);
+    }
+    json_out(['ok' => true, 'email' => mask_email((string) $row['email']), 'name' => explode(' ', trim((string) $row['name']))[0]]);
+}
+
+if ($action === 'reset' && $method === 'POST') {
+    $b = body();
+    throttle_login();
+    $row = reset_row((string) ($b['token'] ?? ''));
+    if (!$row) {
+        q('INSERT INTO login_attempts (ip, email) VALUES (?, ?)', [client_ip(), 'reset']);
+        fail('El enlace ya no es válido: venció o ya se usó. Pide uno nuevo.', 410);
+    }
+    $password = check_password($b['password'] ?? '');
+    $uid = (int) $row['user_id'];
+    q('UPDATE users SET password_hash = ? WHERE id = ?', [password_hash($password, PASSWORD_DEFAULT), $uid]);
+    // El enlace (y cualquier otro pendiente) ya no sirve; se cierran todas las sesiones
+    q('UPDATE password_resets SET used_at = UTC_TIMESTAMP() WHERE user_id = ? AND used_at IS NULL', [$uid]);
+    q('DELETE FROM auth_tokens WHERE user_id = ?', [$uid]);
+    $user = q_one('SELECT * FROM users WHERE id = ?', [$uid]);
+    $first = explode(' ', trim((string) $user['name']))[0];
+    send_mail(
+        (string) $user['email'],
+        'Tu contraseña de BuchinTravel cambió',
+        mail_layout(
+            "Listo, {$first}",
+            'La contraseña de tu cuenta se cambió el ' . gmdate('d/m/Y \a \l\a\s H:i') . " (UTC).\nPor seguridad cerramos la sesión en tus otros dispositivos.",
+            'Abrir BuchinTravel',
+            site_url() . '/trips/',
+            'Si no fuiste tú, restablece tu contraseña de inmediato desde "¿Olvidaste tu contraseña?".'
+        ),
+        "Listo, {$first}: la contraseña de tu cuenta de BuchinTravel se cambió. Si no fuiste tú, restablécela de inmediato."
+    );
+    json_out(['token' => issue_token($uid), 'user' => public_user($user)]);
 }
 
 fail('Acción no válida', 404);

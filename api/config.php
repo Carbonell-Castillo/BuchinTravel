@@ -60,10 +60,23 @@ $defaults = [
     // Opcional: URL base distinta para la API de Anthropic (proxy). Vacío = oficial
     'ai_base_url'        => $env('AI_BASE_URL', ''),
 
+    // Correo (recuperar contraseña). Hostinger: smtp.hostinger.com, puerto 465, ssl,
+    // usuario = el buzón completo (p. ej. no-reply@tu-dominio.com). Sin SMTP se usa mail() de PHP.
+    'mail_from'          => $env('MAIL_FROM', ''),
+    'mail_from_name'     => $env('MAIL_FROM_NAME', 'BuchinTravel'),
+    'smtp_host'          => $env('SMTP_HOST', ''),
+    'smtp_port'          => (int) $env('SMTP_PORT', '465'),
+    'smtp_secure'        => $env('SMTP_SECURE', 'ssl'),   // ssl (465) · tls (587) · vacío (sin cifrar, solo pruebas)
+    'smtp_user'          => $env('SMTP_USER', ''),
+    'smtp_pass'          => $env('SMTP_PASS', ''),
+
     'debug'              => $envBool('APP_DEBUG', false),
 ];
 
+// config.mail.php lo escribe el deploy con los secretos de GitHub (SMTP); config.local.php manda sobre todo
+$mailFile = __DIR__ . '/config.mail.php';
+$mail = is_file($mailFile) ? require $mailFile : [];
 $localFile = __DIR__ . '/config.local.php';
 $local = is_file($localFile) ? require $localFile : [];
 
-return array_merge($defaults, is_array($local) ? $local : []);
+return array_merge($defaults, is_array($mail) ? $mail : [], is_array($local) ? $local : []);

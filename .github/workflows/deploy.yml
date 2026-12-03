@@ -61,6 +61,33 @@ jobs:
           npm run build --prefix frontend
           find api -path api/vendor -prune -o -name '*.php' -type f -print0 | xargs -0 -n1 php -l
 
+      - name: Configurar correo y URL del sitio
+        env:
+          SMTP_HOST: ${{ vars.SMTP_HOST }}
+          SMTP_PORT: ${{ vars.SMTP_PORT }}
+          SMTP_USER: ${{ vars.SMTP_USER }}
+          MAIL_FROM: ${{ vars.MAIL_FROM }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+        run: |
+          # api/config.mail.php se genera aquí (no está en el repo) y se sube con la API.
+          # Sin SMTP_USER/SMTP_PASS solo fija la URL del sitio y el correo sale con mail() de PHP.
+          php -r '
+            $c = ["app_url" => getenv("SITE_URL")];
+            if (getenv("SMTP_USER") && getenv("SMTP_PASS")) {
+              $c += [
+                "smtp_host" => getenv("SMTP_HOST") ?: "smtp.hostinger.com",
+                "smtp_port" => (int) (getenv("SMTP_PORT") ?: 465),
+                "smtp_secure" => "ssl",
+                "smtp_user" => getenv("SMTP_USER"),
+                "smtp_pass" => getenv("SMTP_PASS"),
+                "mail_from" => getenv("MAIL_FROM") ?: getenv("SMTP_USER"),
+                "mail_from_name" => "BuchinTravel",
+              ];
+            }
+            file_put_contents("api/config.mail.php", "<?php\n// Generado por el deploy (GitHub Actions). No editar.\nreturn " . var_export($c, true) . ";\n");
+            echo isset($c["smtp_user"]) ? "Correo por SMTP: {$c["smtp_user"]}\n" : "Correo por mail() de PHP (sin SMTP_USER / SMTP_PASS)\n";
+          '
+
       - name: Preparar SSH
         uses: webfactory/ssh-agent@v0.9.0
         with:
@@ -104,3 +131,4 @@ jobs:
           echo "$health" | jq -e '.ok == true and .installed == true' >/dev/null
           links=$(curl --retry 3 -sS -o /dev/null -w '%{http_code}' "$SITE_URL/.well-known/assetlinks.json")
           echo "/.well-known/assetlinks.json -> $links"
+          echo "$health" | jq -r '"correo: " + (.mail // "?")'

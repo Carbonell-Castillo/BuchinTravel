@@ -5,7 +5,7 @@ Options -Indexes
 DirectoryIndex health.php
 
 # Bloquea archivos sensibles: configuración, esquema SQL, ejemplos, ocultos
-<FilesMatch "^(config(\.local|\.example)?\.php|schema\.sql|composer\.(json|lock)|.*\.md|\..*)$">
+<FilesMatch "^(config(\.local|\.example|\.mail)?\.php|schema\.sql|composer\.(json|lock)|.*\.md|\..*)$">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>

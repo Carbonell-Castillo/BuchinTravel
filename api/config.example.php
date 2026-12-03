@@ -30,4 +30,13 @@ return [
     // Clave para el cron de Hostinger (recordatorios):  https://tu-dominio.com/api/cron.php?key=ESTA_CLAVE
     // o por línea de comandos:  php /home/USUARIO/public_html/api/cron.php
     'cron_key' => '',
+
+    // Correo para recuperar contraseña (hPanel → Correos: crea el buzón, p. ej. no-reply@tu-dominio.com).
+    // Si usas el deploy de GitHub, ponlos como secretos y el deploy los escribe en config.mail.php.
+    // 'mail_from'   => 'no-reply@tu-dominio.com',
+    // 'smtp_host'   => 'smtp.hostinger.com',
+    // 'smtp_port'   => 465,
+    // 'smtp_secure' => 'ssl',
+    // 'smtp_user'   => 'no-reply@tu-dominio.com',
+    // 'smtp_pass'   => 'CONTRASEÑA_DEL_BUZÓN',
 ];

@@ -32,7 +32,7 @@ const POSTCARDS = [
   { photo: "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d8/Cancun_Strand_Luftbild_(22143397586).jpg/500px-Cancun_Strand_Luftbild_(22143397586).jpg", place: "Cancún", x: "64%", y: "58%", r: -6, d: 1.2 },
 ];
 
-function Hero() {
+export function Hero() {
   return (
     <div className="relative hidden overflow-hidden bg-[linear-gradient(150deg,#ff7a55_0%,#f95d35_40%,#9d174d_100%)] lg:block">
       <div className="absolute inset-0 opacity-30 [background-image:radial-gradient(circle_at_1px_1px,white_1px,transparent_0)] [background-size:28px_28px]" />
@@ -203,6 +203,15 @@ export function AuthScreen({ mode }: { mode: "login" | "register" }) {
                   {show ? <EyeOff className="h-4.5 w-4.5" /> : <Eye className="h-4.5 w-4.5" />}
                 </button>
               </div>
+
+              {mode === "login" ? (
+                <Link
+                  href={`/forgot/${email ? `?email=${encodeURIComponent(email)}` : ""}`}
+                  className="-mt-2 self-end text-sm font-semibold text-brand-600 hover:underline"
+                >
+                  ¿Olvidaste tu contraseña?
+                </Link>
+              ) : null}
 
               {error && !["name", "email", "password"].includes(error.field ?? "") ? (
                 <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} className="rounded-2xl bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">
