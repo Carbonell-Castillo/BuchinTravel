@@ -55,16 +55,16 @@ export function PushPrompt() {
           initial={{ opacity: 0, y: -8 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, height: 0, marginTop: 0 }}
-          className="relative flex items-center gap-3 overflow-hidden rounded-3xl bg-[linear-gradient(135deg,#0f172a,#1e293b)] p-4 pr-11 text-white shadow-soft"
+          className="relative flex flex-wrap items-center gap-3 overflow-hidden rounded-3xl bg-[linear-gradient(135deg,#0f172a,#1e293b)] p-4 pr-11 text-white shadow-soft"
         >
           <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white/10">
             <BellRing className="h-5 w-5 text-brand-300" />
           </span>
-          <div className="min-w-0 flex-1">
+          <div className="min-w-[11rem] flex-1">
             <p className="font-bold leading-tight">Activa los avisos del viaje</p>
             <p className="text-xs text-white/70">Te avisamos antes de volar, del tren, cuándo salir a tus planes y si tu acompañante cambia algo.</p>
           </div>
-          <button onClick={enable} disabled={busy} className="shrink-0 rounded-full bg-brand-500 px-4 py-2 text-xs font-bold text-white transition hover:bg-brand-600 disabled:opacity-60">
+          <button onClick={enable} disabled={busy} className="ml-auto shrink-0 rounded-full bg-brand-500 px-4 py-2 text-xs font-bold text-white transition hover:bg-brand-600 disabled:opacity-60">
             {busy ? "…" : "Activar"}
           </button>
           <button onClick={close} className="absolute right-2 top-2 grid h-7 w-7 place-items-center rounded-full text-white/60 hover:bg-white/10 hover:text-white" aria-label="Ahora no">

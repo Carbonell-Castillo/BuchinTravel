@@ -21,6 +21,7 @@ import type { Category, TripBundle } from "@/lib/types";
 import { Button } from "@/components/ui/Button";
 import { IconTile } from "@/components/ui/Bits";
 import { Switch } from "@/components/ui/Field";
+import { Spinner } from "@/components/ui/Spinner";
 import { useTrip } from "./TripContext";
 import { isInstalledApp } from "@/lib/push";
 
@@ -40,7 +41,7 @@ export interface GeoTarget extends LatLng {
   category: Category;
 }
 
-export type GeoStatus = "off" | "asking" | "on" | "denied" | "unavailable";
+export type GeoStatus = "off" | "asking" | "on" | "denied" | "nofix" | "unavailable";
 
 interface Prefs {
   enabled: boolean;
@@ -56,6 +57,8 @@ interface GeoCtx {
   status: GeoStatus;
   prefs: Prefs;
   setEnabled: (v: boolean) => void;
+  /** Vuelve a pedir la ubicación (después de activarla en Ajustes o encender el GPS) */
+  retry: () => void;
   setAuto: (v: boolean) => void;
   pos: GeoPos | null;
   distanceTo: (lat: number | null | undefined, lng: number | null | undefined) => number | null;
@@ -72,6 +75,7 @@ const NOOP_CTX: GeoCtx = {
   status: "off",
   prefs: { enabled: false, auto: false },
   setEnabled: () => undefined,
+  retry: () => undefined,
   setAuto: () => undefined,
   pos: null,
   distanceTo: () => null,
@@ -144,7 +148,8 @@ export function GeoProvider({ children }: { children: React.ReactNode }) {
 
   const [prefs, setPrefs] = useState<Prefs>(() => readJson(prefsKey, { enabled: false, auto: false }));
   const [dismissed, setDismissed] = useState<Record<string, number>>(() => readJson(dismissKey, {}));
-  const [watch, setWatch] = useState<"asking" | "on" | "denied">("asking");
+  const [watch, setWatch] = useState<"asking" | "on" | "denied" | "nofix">("asking");
+  const [retry, setRetry] = useState(0);
   const [pos, setPos] = useState<GeoPos | null>(null);
   const [marked, setMarked] = useState<Marked | null>(null);
 
@@ -199,7 +204,11 @@ export function GeoProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!prefs.enabled || !supported) return;
     let id: number | null = null;
+    let alive = true;
+    let gotFix = false;
     const onPos = (p: GeolocationPosition) => {
+      if (!alive) return;
+      gotFix = true;
       const g = { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy, ts: p.timestamp };
       lastPos.current = g;
       setPos(g);
@@ -207,25 +216,55 @@ export function GeoProvider({ children }: { children: React.ReactNode }) {
       evaluate();
     };
     const onErr = (e: GeolocationPositionError) => {
-      if (e.code === e.PERMISSION_DENIED) setWatch("denied");
+      if (!alive) return;
+      if (e.code === e.PERMISSION_DENIED) {
+        setWatch("denied");
+        stop(); // al volver de Ajustes se intenta de nuevo
+      } else if (!gotFix) {
+        // GPS apagado o sin señal: se sigue intentando, pero se avisa
+        setWatch("nofix");
+      }
     };
-    const start = () => {
-      if (id == null) id = navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 30_000, timeout: 30_000 });
-    };
-    const stop = () => {
+    function start() {
+      if (id != null) return;
+      // Primero una ubicación rápida (red/última conocida) y luego la precisa
+      navigator.geolocation.getCurrentPosition(onPos, onErr, { enableHighAccuracy: false, maximumAge: 5 * 60_000, timeout: 12_000 });
+      id = navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 30_000, timeout: 45_000 });
+    }
+    function stop() {
       if (id != null) navigator.geolocation.clearWatch(id);
       id = null;
-    };
+    }
     const onVisibility = () => (document.hidden ? stop() : start());
     start();
     const timer = window.setInterval(evaluate, 30_000);
     document.addEventListener("visibilitychange", onVisibility);
+    // Si el permiso cambia (p. ej. lo activan en Ajustes), se reanuda solo
+    let perm: PermissionStatus | null = null;
+    const onPerm = () => {
+      if (!perm) return;
+      if (perm.state === "denied") setWatch("denied");
+      else {
+        stop();
+        start();
+      }
+    };
+    navigator.permissions
+      ?.query({ name: "geolocation" as PermissionName })
+      .then((ps) => {
+        if (!alive) return;
+        perm = ps;
+        ps.addEventListener("change", onPerm);
+      })
+      .catch(() => {});
     return () => {
+      alive = false;
       stop();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
+      perm?.removeEventListener("change", onPerm);
     };
-  }, [prefs.enabled, supported, evaluate]);
+  }, [prefs.enabled, supported, evaluate, retry]);
 
   // La tarjeta de "marcado" se oculta sola
   useEffect(() => {
@@ -256,6 +295,10 @@ export function GeoProvider({ children }: { children: React.ReactNode }) {
     return {
       status,
       prefs,
+      retry: () => {
+        setWatch("asking");
+        setRetry((n) => n + 1);
+      },
       setEnabled: (v) => {
         if (v) setWatch("asking");
         savePrefs({ ...prefs, enabled: v, auto: v ? prefs.auto : false });
@@ -396,11 +439,11 @@ export function NearbyCard() {
 
   return (
     <motion.section initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="card overflow-hidden">
-      <div className="flex items-center gap-3 bg-[linear-gradient(135deg,#e0f2fe,#f0f9ff)] px-5 py-4">
+      <div className="flex flex-wrap items-center gap-3 bg-[linear-gradient(135deg,#e0f2fe,#f0f9ff)] px-5 py-4">
         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-sky-500 text-white shadow-soft">
-          <LocateFixed className="h-5 w-5" />
+          {geo.status === "asking" ? <Spinner className="h-5 w-5" /> : <LocateFixed className="h-5 w-5" />}
         </span>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-[11rem] flex-1">
           <h2 className="flex items-center gap-2 font-bold text-ink-900">
             Cerca de ti {geo.status === "on" ? <PulseDot /> : null}
           </h2>
@@ -411,33 +454,29 @@ export function NearbyCard() {
                 ? "Buscando tu ubicación…"
                 : geo.status === "denied"
                   ? isInstalledApp()
-                    ? "La ubicación está bloqueada. Actívala en Ajustes → Apps → BuchinTravel (o Chrome) → Permisos → Ubicación y toca Reintentar."
-                    : "La ubicación está bloqueada. Permítela en el candado de la barra de direcciones y toca Reintentar."
-                  : geo.status === "unavailable"
-                    ? "Este navegador no permite ubicación aquí (se necesita HTTPS)."
-                    : pos && pos.accuracy > MAX_ACCURACY
-                      ? "Ubicación poco precisa; sal a un lugar abierto."
-                      : "Lugares pendientes, del más cercano al más lejano."}
+                    ? "Permiso de ubicación bloqueado. Actívalo en Ajustes → Apps → BuchinTravel → Permisos → Ubicación."
+                    : "Permiso de ubicación bloqueado. Permítelo en el candado de la barra de direcciones."
+                  : geo.status === "nofix"
+                    ? "No encontramos tu ubicación. Enciende la Ubicación (GPS) del teléfono o sal a un lugar abierto."
+                    : geo.status === "unavailable"
+                      ? "Este navegador no permite ubicación aquí (se necesita HTTPS)."
+                      : pos && pos.accuracy > MAX_ACCURACY
+                        ? "Ubicación poco precisa; sal a un lugar abierto."
+                        : "Lugares pendientes, del más cercano al más lejano."}
           </p>
         </div>
         {geo.status === "off" ? (
-          <Button size="sm" onClick={() => geo.setEnabled(true)}>
+          <Button size="sm" onClick={() => geo.setEnabled(true)} className="ml-auto">
             Activar
           </Button>
-        ) : geo.status === "denied" ? (
-          <div className="flex shrink-0 flex-col gap-1.5">
-            <Button
-              size="sm"
-              onClick={() => {
-                geo.setEnabled(false);
-                window.setTimeout(() => geo.setEnabled(true), 50);
-              }}
-            >
-              Reintentar
-            </Button>
-            <button onClick={() => geo.setEnabled(false)} className="text-[11px] font-semibold text-ink-400 hover:text-ink-700">
+        ) : geo.status === "denied" || geo.status === "nofix" ? (
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            <button onClick={() => geo.setEnabled(false)} className="rounded-full px-3 py-2 text-xs font-semibold text-ink-400 hover:text-ink-700">
               Ocultar
             </button>
+            <Button size="sm" onClick={geo.retry}>
+              Reintentar
+            </Button>
           </div>
         ) : null}
       </div>

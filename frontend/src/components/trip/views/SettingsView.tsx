@@ -15,6 +15,7 @@ import { useConfirm } from "@/components/ui/Confirm";
 import { useToast } from "@/components/ui/Toast";
 import { TripFormSheet } from "@/components/trips/TripForm";
 import { useTrip } from "../TripContext";
+import { NotificationSettings } from "@/components/NotificationSettings";
 
 const ROLE_LABEL: Record<Role, string> = { owner: "Organizador", editor: "Puede editar", viewer: "Solo ver" };
 
@@ -261,6 +262,9 @@ export function SettingsView() {
         <p className="mb-4 mt-0.5 text-sm text-ink-400">Ubicación durante el viaje para marcar lugares y ver qué tienes cerca.</p>
         <GeoSettings />
       </section>
+
+      {/* Notificaciones de este dispositivo (activar, elegir avisos, prueba) e instalar la app */}
+      <NotificationSettings />
 
       {/* Zona peligrosa */}
       <section className="card p-5">

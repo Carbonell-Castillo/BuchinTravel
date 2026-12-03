@@ -730,8 +730,8 @@ export function AssistantView() {
             }}
             rows={1}
             maxLength={6000}
-            placeholder={staged.length ? "¿Qué hago con esto? (p. ej. el sábado 10:00)" : canEdit ? "Pregunta o adjunta una entrada…" : "Pregúntale algo sobre tu viaje…"}
-            className="max-h-40 min-h-[44px] flex-1 resize-none bg-transparent py-2.5 text-[15px] text-ink-900 outline-none placeholder:text-ink-300"
+            placeholder={staged.length ? "¿Qué hago con esto?" : canEdit ? "Escribe o adjunta…" : "Pregunta sobre tu viaje…"}
+            className="max-h-40 min-h-[44px] min-w-0 flex-1 resize-none bg-transparent py-2.5 text-[15px] text-ink-900 outline-none placeholder:truncate placeholder:text-ink-300"
           />
           <Button type="submit" size="icon" className="h-11 w-11 shrink-0 rounded-2xl" disabled={(!text.trim() && !staged.length) || loading || !status} aria-label="Enviar">
             {loading ? <Spinner className="h-4.5 w-4.5" /> : <ArrowUp className="h-5 w-5" />}

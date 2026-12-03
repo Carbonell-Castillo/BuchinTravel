@@ -93,7 +93,7 @@ export function NextFlightHero({ flight, onEdit, compact }: { flight: Flight; on
         {/* Encabezado */}
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-bold uppercase tracking-wider ring-1 ring-white/20 backdrop-blur-md">
-            <Plane className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">{boarding ? "¡Abordando!" : "Próximo vuelo"}</span>
+            <Plane className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">{boarding ? "¡Abordando!" : <><span className="min-[420px]:hidden">Vuelo</span><span className="hidden min-[420px]:inline">Próximo vuelo</span></>}</span>
           </span>
           <div className="flex min-w-0 items-center gap-2">
             <AirlineLogo flight={flight} className="h-9 w-9" />
