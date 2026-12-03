@@ -9,7 +9,7 @@
  */
 declare(strict_types=1);
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 function schema_version_file(): string
 {
@@ -42,6 +42,7 @@ function maybe_migrate(PDO $pdo): void
         migrate_v4($pdo);
         migrate_v5($pdo);
         migrate_v6($pdo);
+        migrate_v7($pdo);
     } catch (Throwable $e) {
         error_log('[BuchinTravel] Migración fallida: ' . $e->getMessage());
         return;
@@ -184,3 +185,10 @@ SQL);
     }
 }
 
+/** v7: presupuesto del viaje (en la moneda principal) */
+function migrate_v7(PDO $pdo): void
+{
+    if (!column_exists($pdo, 'trips', 'budget')) {
+        $pdo->exec('ALTER TABLE trips ADD COLUMN budget DECIMAL(12,2) NULL AFTER currency');
+    }
+}

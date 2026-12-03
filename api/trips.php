@@ -23,6 +23,8 @@ const TRIP_FIELDS = [
     'cover_photo' => ['type' => 'string', 'max' => 600],
     'emoji'       => ['type' => 'string', 'max' => 16],
     'currency'    => ['type' => 'currency', 'default' => 'MXN'],
+    // Presupuesto total en la moneda principal (opcional)
+    'budget'      => ['type' => 'decimal', 'min' => 0],
 ];
 
 $user = require_user();

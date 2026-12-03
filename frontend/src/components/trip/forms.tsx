@@ -5,15 +5,16 @@ import { AlertTriangle, ArrowLeftRight, BedDouble, ChevronDown, CircleCheck, Cli
 import { useMemo, useRef, useState } from "react";
 import { countryName, COUNTRY_CURRENCY } from "@/lib/countries";
 import { addDays, fmtDate, fmtTime, nights, timePart, todayISO, toInputDateTime } from "@/lib/dates";
-import { addMinutes, guessCategory, minutesBetween, overlaps } from "@/lib/guess";
+import { addMinutes, guessCategory, guessExpenseCategory, minutesBetween, overlaps } from "@/lib/guess";
 import { CATEGORIES, DEST_COLORS, EXPENSE_CATEGORIES, NOTE_COLORS } from "@/lib/theme";
 import { activitiesOn, destinationOn, tripDays } from "@/lib/trip";
 import { bookingPlatform, parseBookingLink, platformIcon, type ParsedBooking } from "@/lib/booking";
 import { geocode, isMapsLink, resolveMapsLink, type MapsPlace } from "@/lib/maps";
 import { Spinner } from "@/components/ui/Spinner";
-import { cn } from "@/lib/format";
+import { cn, money } from "@/lib/format";
 import type { Activity, Category, Destination, Expense, ExpenseCategory, Flight, Lodging, Note, Place, Train, TrainMode, TripDocument } from "@/lib/types";
 import { api } from "@/lib/api";
+import { convert, useRates } from "@/lib/rates";
 import { useToast } from "@/components/ui/Toast";
 import { TRAIN_MODES } from "@/lib/trains";
 import { StationField, type StationValue } from "./StationField";
@@ -66,10 +67,11 @@ function More({ title, children, defaultOpen }: { title: string; children: React
   );
 }
 function MoneyInput({ label, value, onChange, currency, big }: { label: string; value: string; onChange: (v: string) => void; currency: string; big?: boolean }) {
+  const sym = currencySymbol(currency);
   return (
     <Field label={label}>
-      <div className="relative">
-        <span className={cn("pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 font-bold text-ink-400", big ? "text-xl" : "text-sm")}>{currencySymbol(currency)}</span>
+      <label className={cn("field flex cursor-text items-center gap-2 focus-within:border-brand-300 focus-within:ring-4 focus-within:ring-brand-100", big ? "py-3" : "")}>
+        <span className={cn("shrink-0 font-bold text-ink-400", big ? "text-xl" : "text-sm")}>{sym}</span>
         <input
           type="number"
           inputMode="decimal"
@@ -78,9 +80,9 @@ function MoneyInput({ label, value, onChange, currency, big }: { label: string; 
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder="0"
-          className={cn("field pl-12", big ? "py-4 font-display text-3xl font-bold" : "")}
+          className={cn("w-full min-w-0 bg-transparent outline-none placeholder:text-ink-300", big ? "font-display text-3xl font-bold" : "")}
         />
-      </div>
+      </label>
     </Field>
   );
 }
@@ -1054,8 +1056,9 @@ export function NoteForm({ open, onClose, item, onSaved }: FormProps<Note>) {
 export function ExpenseForm({ open, onClose, item, onSaved }: FormProps<Expense>) {
   const { data, me } = useTrip();
   const today = todayISO();
+  const base = data.trip.currency;
   const destToday = destinationOn(data, today);
-  const suggested = (destToday && COUNTRY_CURRENCY[destToday.country_code]) || data.trip.currency;
+  const suggested = (destToday && COUNTRY_CURRENCY[destToday.country_code]) || base;
   const currencies = useTripCurrencies();
   const [f, setF] = useState({
     title: item?.title ?? "",
@@ -1067,8 +1070,20 @@ export function ExpenseForm({ open, onClose, item, onSaved }: FormProps<Expense>
     shared: item?.shared ?? data.members.length > 1,
     notes: item?.notes ?? "",
   });
+  const [catTouched, setCatTouched] = useState(!!item?.id);
+  const [otherCurrency, setOtherCurrency] = useState(false);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((p) => ({ ...p, [k]: v }));
   const amount = Number(f.amount) || 0;
+  const rates = useRates(base, f.currency !== base);
+  const inBase = amount && f.currency !== base ? convert(amount, f.currency, base, rates) : null;
+  const chips = Array.from(new Set([suggested, ...currencies, f.currency])).slice(0, 5);
+  const yesterday = addDays(today, -1);
+  const onTitle = (v: string) =>
+    setF((p) => {
+      const guess = !catTouched ? guessExpenseCategory(v) : null;
+      return { ...p, title: v, category: guess ?? p.category };
+    });
+  const perPerson = amount / Math.max(1, data.members.length);
   return (
     <FormSheet
       onSaved={onSaved}
@@ -1082,19 +1097,77 @@ export function ExpenseForm({ open, onClose, item, onSaved }: FormProps<Expense>
     >
       {(err) => (
         <>
-          <div className="grid grid-cols-[1fr_9.5rem] items-end gap-3">
-            <MoneyInput label="Monto" value={f.amount} onChange={(v) => set("amount", v)} currency={f.currency} big />
-            <CurrencyPicker label="Moneda" value={f.currency} onChange={(v) => set("currency", v)} suggested={currencies} />
+          {/* Monto y moneda */}
+          <div className="rounded-3xl bg-[linear-gradient(135deg,#f6f3ee,#fff7ed)] p-4 ring-1 ring-ink-100">
+            <MoneyInput label="¿Cuánto fue?" value={f.amount} onChange={(v) => set("amount", v)} currency={f.currency} big />
+            <div className="no-scrollbar -mx-1 mt-3 flex gap-1.5 overflow-x-auto px-1 pb-0.5">
+              {chips.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => {
+                    set("currency", c);
+                    setOtherCurrency(false);
+                  }}
+                  className={cn(
+                    "inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition",
+                    f.currency === c && !otherCurrency ? "bg-ink-900 text-white shadow-soft" : "bg-white text-ink-600 ring-1 ring-ink-100 hover:ring-ink-300"
+                  )}
+                >
+                  {c}
+                  <span className={f.currency === c && !otherCurrency ? "text-white/60" : "text-ink-300"}>{currencySymbol(c) !== c ? currencySymbol(c) : ""}</span>
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setOtherCurrency((v) => !v)}
+                className={cn("shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ring-1 transition", otherCurrency ? "bg-ink-900 text-white ring-ink-900" : "bg-white text-ink-500 ring-ink-100 hover:ring-ink-300")}
+              >
+                Otra…
+              </button>
+            </div>
+            {otherCurrency ? <CurrencyPicker label="Moneda" className="mt-3" value={f.currency} onChange={(v) => set("currency", v)} suggested={currencies} /> : null}
+            {f.currency !== base ? (
+              <p className="mt-2.5 px-1 text-xs font-semibold text-ink-500">
+                {amount ? (inBase != null ? <>≈ {money(inBase, base)} {base} · tipo de cambio de hoy</> : "Buscando el tipo de cambio…") : `Se convierte a ${base} en el resumen de gastos.`}
+              </p>
+            ) : null}
+            {fieldErr(err, "amount") ? <p className="mt-2 px-1 text-sm text-rose-600">{fieldErr(err, "amount")}</p> : null}
           </div>
-          {fieldErr(err, "amount") ? <p className="-mt-2 px-1 text-sm text-rose-600">{fieldErr(err, "amount")}</p> : null}
-          <Input label="Concepto" value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="Ej. Cena en Trastevere" required error={fieldErr(err, "title")} />
+
+          <Input label="Concepto" value={f.title} onChange={(e) => onTitle(e.target.value)} placeholder="Ej. Uber al hotel, cena, entradas…" required error={fieldErr(err, "title")} />
           <ChipSelect
             label="Categoría"
             value={f.category}
-            onChange={(v) => set("category", v)}
+            onChange={(v) => {
+              setCatTouched(true);
+              set("category", v);
+            }}
             options={(Object.keys(EXPENSE_CATEGORIES) as ExpenseCategory[]).map((c) => ({ value: c, label: EXPENSE_CATEGORIES[c].label, icon: EXPENSE_CATEGORIES[c].icon }))}
           />
-          <DateField label="Fecha" value={f.spent_on || null} onChange={(v) => set("spent_on", v ?? "")} clearable />
+
+          {/* Fecha: hoy / ayer / otra */}
+          <Field label="Fecha">
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  [today, "Hoy"],
+                  [yesterday, "Ayer"],
+                ].map(([d, l]) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => set("spent_on", d)}
+                    className={cn("rounded-full px-3.5 py-2 text-sm font-semibold transition", f.spent_on === d ? "bg-ink-900 text-white shadow-soft" : "bg-sand-50 text-ink-600 ring-1 ring-ink-100 hover:bg-white")}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </div>
+              <DateField label="" value={f.spent_on || null} onChange={(v) => set("spent_on", v ?? "")} clearable />
+            </div>
+          </Field>
+
           {data.members.length > 1 ? (
             <>
               <MemberChips label="¿Quién pagó?" value={f.paid_by} onChange={(v) => set("paid_by", v)} />
@@ -1102,11 +1175,15 @@ export function ExpenseForm({ open, onClose, item, onSaved }: FormProps<Expense>
                 checked={f.shared}
                 onChange={(v) => set("shared", v)}
                 label="Gasto compartido"
-                description={f.shared && amount ? `A cada quien le toca ${currencySymbol(f.currency)}${(amount / data.members.length).toFixed(2)}` : "Se divide en partes iguales para calcular quién le debe a quién."}
+                description={
+                  f.shared && amount
+                    ? `A cada quien le toca ${money(perPerson, f.currency)}${inBase != null ? ` (≈ ${money(inBase / data.members.length, base)})` : ""}`
+                    : "Se divide en partes iguales para calcular quién le debe a quién."
+                }
               />
             </>
           ) : null}
-          <Textarea label="Notas" value={f.notes} onChange={(e) => set("notes", e.target.value)} rows={2} />
+          <Textarea label="Notas" value={f.notes} onChange={(e) => set("notes", e.target.value)} rows={2} placeholder="Propina incluida, pagado en efectivo…" />
         </>
       )}
     </FormSheet>

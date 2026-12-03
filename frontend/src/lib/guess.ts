@@ -1,4 +1,4 @@
-import type { Activity, Category } from "./types";
+import type { Activity, Category, ExpenseCategory } from "./types";
 
 const RULES: [Category, RegExp][] = [
   ["transport", /\b(tren|vuelo|bus|autob[uú]s|metro|taxi|uber|traslado|ferry|shinkansen|aeropuerto|transfer|ktx|jr pass)\b/i],
@@ -59,4 +59,19 @@ export function overlaps(list: Activity[], start: string | null, end: string | n
     const ae = a.end_time ? a.end_time.slice(0, 5) : addMinutes(as, 60);
     return as < e && s < ae;
   });
+}
+
+/** Categoría probable de un gasto por su concepto ("Uber al hotel" → transporte) */
+const EXPENSE_RULES: [ExpenseCategory, RegExp][] = [
+  ["flights", /\b(vuelo|avi[oó]n|aerol[ií]nea|equipaje|maleta documentada|asiento)\b/i],
+  ["lodging", /\b(hotel|hostal|hostel|airbnb|booking|hospedaje|ryokan|alojamiento|noche|apartamento)\b/i],
+  ["transport", /\b(uber|taxi|didi|cabify|bolt|metro|tren|bus|autob[uú]s|ferry|gasolina|peaje|estacionamiento|parking|suica|pasmo|t-money|transporte|traslado|renta de auto|scooter)\b/i],
+  ["food", /\b(comida|cena|almuerzo|desayuno|brunch|restaurante|caf[eé]|coffee|bar|tragos|cerveza|vino|helado|ramen|sushi|tacos|pizza|snack|super(mercado)?|mercado|panader[ií]a|propina|lunch)\b/i],
+  ["activities", /\b(museo|entrada|entradas|tour|excursi[oó]n|ticket|boleto|show|concierto|parque|teamlab|clase|visita|espect[aá]culo|onsen|spa)\b/i],
+  ["shopping", /\b(compra|compras|souvenir|regalo|tienda|ropa|zapatos|outlet|mall|farmacia|recuerdo)\b/i],
+];
+
+export function guessExpenseCategory(text: string): ExpenseCategory | null {
+  for (const [cat, re] of EXPENSE_RULES) if (re.test(text)) return cat;
+  return null;
 }

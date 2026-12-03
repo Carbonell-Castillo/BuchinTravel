@@ -24,6 +24,8 @@ export interface Trip {
   cover_photo: string | null;
   emoji: string | null;
   currency: string;
+  /** Presupuesto total en la moneda principal (MySQL DECIMAL llega como texto) */
+  budget?: number | string | null;
   created_at: string;
   updated_at: string;
 }

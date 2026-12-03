@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowRight, ArrowRightLeft, CalendarDays, HandCoins, PieChart, Plus, Search, Users, Wallet, X } from "lucide-react";
+import { ArrowRight, ArrowRightLeft, CalendarDays, HandCoins, Pencil, PieChart, Plus, Search, Target, Users, Wallet, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { addDays, diffDays, eachDay, fmtDate, fmtDayLong, fmtWeekday, todayISO, tripPhase } from "@/lib/dates";
 import { EXPENSE_CATEGORIES } from "@/lib/theme";
@@ -13,6 +13,10 @@ import { Button } from "@/components/ui/Button";
 import { ExpenseForm } from "../forms";
 import { useEditor } from "../useEditor";
 import { useTrip } from "../TripContext";
+import { api } from "@/lib/api";
+import { Sheet } from "@/components/ui/Sheet";
+import { useToast } from "@/components/ui/Toast";
+import { currencySymbol } from "../pickers";
 
 const ALL = "__all";
 const CAT_KEYS = Object.keys(EXPENSE_CATEGORIES) as ExpenseCategory[];
@@ -139,8 +143,111 @@ function CategoryList({ byCat, total, cur, filter, onFilter }: { byCat: { c: Exp
 
 /* ------------------------------ Vista ------------------------------ */
 
+/** Presupuesto del viaje: cuánto llevan, cuánto queda y cuánto pueden gastar por día */
+function BudgetBar({ total, onEdit }: { total: number; onEdit?: () => void }) {
+  const { data } = useTrip();
+  const base = data.trip.currency;
+  const budget = Number(data.trip.budget) || 0;
+  const today = todayISO();
+  if (!budget) {
+    return onEdit ? (
+      <button onClick={onEdit} className="relative mt-4 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-xs font-bold text-white/85 transition hover:bg-white/20">
+        <Target className="h-3.5 w-3.5" /> Fijar presupuesto
+      </button>
+    ) : null;
+  }
+  const phase = tripPhase(data.trip.start_date, data.trip.end_date, today);
+  const daysLeft = phase.phase === "ongoing" ? phase.totalDays - phase.dayNumber + 1 : phase.phase === "upcoming" ? phase.totalDays : 0;
+  const pct = total / budget;
+  const left = budget - total;
+  const color = pct > 1 ? "#fb7185" : pct > 0.85 ? "#fbbf24" : "#34d399";
+  return (
+    <div className="relative mt-5">
+      <div className="flex items-center justify-between gap-2 text-xs font-semibold text-white/70">
+        <button onClick={onEdit} disabled={!onEdit} className="inline-flex items-center gap-1.5 hover:text-white disabled:hover:text-white/70">
+          <Target className="h-3.5 w-3.5" /> Presupuesto {money(budget, base, true)}
+          {onEdit ? <Pencil className="h-3 w-3 opacity-60" /> : null}
+        </button>
+        <span className="font-bold" style={{ color }}>
+          {Math.round(pct * 100)}%
+        </span>
+      </div>
+      <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-white/10">
+        <motion.div initial={{ width: 0 }} animate={{ width: `${Math.min(100, pct * 100)}%` }} transition={{ duration: 0.7 }} className="h-full rounded-full" style={{ background: color }} />
+      </div>
+      <p className="mt-1.5 text-xs text-white/75">
+        {left >= 0 ? (
+          <>
+            Te quedan <b className="text-white">{money(left, base, true)}</b>
+            {daysLeft > 0 ? (
+              <>
+                {" "}
+                · <b className="text-white">{money(left / daysLeft, base, true)}</b> por día los {daysLeft} {daysLeft === 1 ? "día" : "días"} que faltan
+              </>
+            ) : null}
+          </>
+        ) : (
+          <>
+            Se pasaron por <b style={{ color }}>{money(-left, base, true)}</b>
+          </>
+        )}
+      </p>
+    </div>
+  );
+}
+
+function BudgetSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { data, refresh } = useTrip();
+  const toast = useToast();
+  const base = data.trip.currency;
+  const [value, setValue] = useState(data.trip.budget != null && Number(data.trip.budget) ? String(Number(data.trip.budget)) : "");
+  const [busy, setBusy] = useState(false);
+  const save = async (v: string) => {
+    setBusy(true);
+    try {
+      await api(`trips.php?id=${data.trip.id}`, { method: "PUT", body: { budget: v.trim() === "" ? null : Number(v) } });
+      await refresh();
+      toast.success(v.trim() ? "Presupuesto guardado" : "Presupuesto quitado");
+      onClose();
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title="Presupuesto del viaje"
+      subtitle={`Total para todo el viaje, en ${base}. Los gastos en otras monedas se convierten.`}
+      size="sm"
+      footer={
+        <div className="flex items-center gap-2">
+          {Number(data.trip.budget) ? (
+            <Button variant="ghost" className="text-rose-600 hover:bg-rose-50" onClick={() => save("")} disabled={busy}>
+              Quitar
+            </Button>
+          ) : null}
+          <div className="flex-1" />
+          <Button onClick={() => save(value)} loading={busy} disabled={!value.trim()}>
+            Guardar
+          </Button>
+        </div>
+      }
+    >
+      <label className="field flex cursor-text items-center gap-2 py-3 focus-within:border-brand-300 focus-within:ring-4 focus-within:ring-brand-100">
+        <span className="shrink-0 text-xl font-bold text-ink-400">{currencySymbol(base)}</span>
+        <input autoFocus type="number" inputMode="decimal" min="0" step="1" value={value} onChange={(e) => setValue(e.target.value)} placeholder="0" className="w-full min-w-0 bg-transparent font-display text-3xl font-bold outline-none placeholder:text-ink-300" />
+        <span className="shrink-0 text-sm font-bold text-ink-400">{base}</span>
+      </label>
+    </Sheet>
+  );
+}
+
 export function ExpensesView() {
   const { data, canEdit, me } = useTrip();
+  const [budgetOpen, setBudgetOpen] = useState(false);
   const ed = useEditor<Expense>();
   const today = todayISO();
   const base = data.trip.currency;
@@ -296,6 +403,7 @@ export function ExpensesView() {
                   <p className="font-display text-lg font-bold">{data.members.length > 1 ? money(stats.total / data.members.length, viewCur, true) : rows.length}</p>
                 </div>
               </div>
+              {viewCur === base ? <BudgetBar total={stats.total} onEdit={canEdit ? () => setBudgetOpen(true) : undefined} /> : null}
               {stats.byCat.length ? (
                 <>
                   {/* Barra apilada con 2 px de separación entre categorías */}
@@ -482,6 +590,7 @@ export function ExpensesView() {
         </motion.button>
       ) : null}
 
+      {budgetOpen ? <BudgetSheet open onClose={() => setBudgetOpen(false)} /> : null}
       <ExpenseForm key={ed.key} open={ed.open} onClose={ed.close} item={ed.item} />
     </div>
   );
