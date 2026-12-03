@@ -1,0 +1,68 @@
+{
+  "packageId": "com.brucecastillo.buchintravel",
+  "host": "travel.brucecastillo.com",
+  "name": "BuchinTravel",
+  "launcherName": "BuchinTravel",
+  "display": "standalone",
+  "themeColor": "#F6F3EE",
+  "themeColorDark": "#000000",
+  "navigationColor": "#000000",
+  "navigationColorDark": "#000000",
+  "navigationDividerColor": "#000000",
+  "navigationDividerColorDark": "#000000",
+  "backgroundColor": "#F6F3EE",
+  "enableNotifications": true,
+  "startUrl": "/trips/?source=android",
+  "iconUrl": "https://travel.brucecastillo.com/icons/icon-512.png",
+  "maskableIconUrl": "https://travel.brucecastillo.com/icons/icon-maskable-512.png",
+  "monochromeIconUrl": "https://travel.brucecastillo.com/icons/badge-96.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "C:/Users/bccas/.buchintravel-android/keystore/buchintravel.keystore",
+    "alias": "buchintravel"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [
+    {
+      "name": "Mis viajes",
+      "shortName": "Viajes",
+      "url": "https://travel.brucecastillo.com/trips/?source=shortcut",
+      "chosenIconUrl": "https://travel.brucecastillo.com/icons/icon-192.png"
+    },
+    {
+      "name": "Mi cuenta y avisos",
+      "shortName": "Avisos",
+      "url": "https://travel.brucecastillo.com/account/?source=shortcut",
+      "chosenIconUrl": "https://travel.brucecastillo.com/icons/icon-192.png"
+    }
+  ],
+  "generatorApp": "bubblewrap-core",
+  "webManifestUrl": "https://travel.brucecastillo.com/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {
+    "locationDelegation": {
+      "enabled": true
+    }
+  },
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://travel.brucecastillo.com/",
+  "minSdkVersion": 24,
+  "orientation": "default",
+  "fingerprints": [],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "protocolHandlers": [],
+  "fileHandlers": [],
+  "launchHandlerClientMode": "",
+  "displayOverride": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "appVersion": "1.0.0"
+}

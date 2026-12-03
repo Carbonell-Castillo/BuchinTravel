@@ -9,3 +9,12 @@ api/storage/*
 *.log
 .DS_Store
 .hostinger/
+
+# App Android (TWA): compilados y llaves de firma (la llave vive fuera del repo)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.keystore
+*.jks
+keystore.properties

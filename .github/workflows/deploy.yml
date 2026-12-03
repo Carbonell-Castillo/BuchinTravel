@@ -88,6 +88,12 @@ jobs:
           ssh -p "$SSH_PORT" "$SSH_TARGET" \
             "mkdir -p '$PUBLIC_PATH/api/storage/uploads' && chmod 775 '$PUBLIC_PATH/api/storage' '$PUBLIC_PATH/api/storage/uploads'"
 
+          # Vinculo app Android <-> sitio (TWA): solo este archivo; el resto de .well-known es del servidor
+          if [ -f frontend/out/.well-known/assetlinks.json ]; then
+            ssh -p "$SSH_PORT" "$SSH_TARGET" "mkdir -p '$PUBLIC_PATH/.well-known'"
+            rsync -az -e "ssh -p $SSH_PORT" frontend/out/.well-known/assetlinks.json "$SSH_TARGET:$PUBLIC_PATH/.well-known/assetlinks.json"
+          fi
+
       - name: Comprobar producción
         run: |
           root_code=$(curl --retry 5 --retry-delay 3 -sS -o /dev/null -w '%{http_code}' "$SITE_URL/")
@@ -96,3 +102,5 @@ jobs:
           echo "/api/health.php -> $health"
           [ "$root_code" = "200" ]
           echo "$health" | jq -e '.ok == true and .installed == true' >/dev/null
+          links=$(curl --retry 3 -sS -o /dev/null -w '%{http_code}' "$SITE_URL/.well-known/assetlinks.json")
+          echo "/.well-known/assetlinks.json -> $links"

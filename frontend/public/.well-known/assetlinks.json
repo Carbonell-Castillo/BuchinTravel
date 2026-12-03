@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.brucecastillo.buchintravel",
+      "sha256_cert_fingerprints": [
+        "14:65:77:AA:00:CF:83:22:FC:7A:18:A9:56:6E:98:DC:D5:5D:59:25:9C:A9:C3:26:2E:EB:BB:90:74:06:B0:28"
+      ]
+    }
+  }
+]

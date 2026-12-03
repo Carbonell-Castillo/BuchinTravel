@@ -81,6 +81,35 @@ Activa SSL en hPanel → *Seguridad → SSL* y "Forzar HTTPS", o descomenta las 
 
 **Clave secreta (importante para la IA):** pon una cadena larga y aleatoria en `'app_secret'` de `config.local.php`. Con ella se cifran las API keys de Claude y se firman los enlaces de descarga. Si la cambias o la pierdes, cada usuario tendrá que volver a vincular su API key.
 
+## App en el teléfono y notificaciones
+
+**App de Android (TWA).** `android/` es una *Trusted Web Activity*: abre `https://travel.brucecastillo.com` a pantalla completa, sin barra de direcciones, con su ícono, splash y notificaciones de Android. Como carga el sitio real, **cada cambio publicado en la web aparece en la app al instante**, sin reinstalar.
+
+- Descarga: *Mi cuenta → App en tu teléfono → Descargar app Android* (`/app/BuchinTravel.apk`). Android pedirá permitir instalar apps de esa fuente.
+- Paquete `com.brucecastillo.buchintravel`. El vínculo app ↔ sitio está en `frontend/public/.well-known/assetlinks.json` (huella SHA-256 de la llave); el deploy lo sube aparte porque `.well-known` es del servidor.
+- Recompilar (solo si cambia algo nativo: nombre, ícono, colores, permisos, dominio): `npm run build:android` (o `-- --bump` para subir la versión). Usa el JDK 17, el Android SDK y la llave de `%USERPROFILE%\.buchintravel-android`.
+- **Respaldar** `%USERPROFILE%\.buchintravel-android\keystore\` (la llave y su contraseña): sin ella no se puede publicar una actualización que se instale encima de la actual.
+- En iPhone / computadora: es una PWA instalable (Safari → Compartir → *Agregar a inicio*; en Chrome/Edge, *Instalar app*).
+
+**Notificaciones push (Web Push, sin Firebase).** Cada persona las activa en *Mi cuenta → Notificaciones* (o con la tarjeta en *Hoy*) y elige qué avisos quiere:
+
+| Aviso | Cuándo |
+|---|---|
+| Vuelos | 24 h antes (check-in en línea) y 3 h antes, con terminal, puerta y su asiento |
+| Trenes, buses y ferris | 1 h antes, con andén, coche y asiento de su boleto |
+| Planes | Cuando toca salir (según *Cómo llegar*: trayecto + 10 min) o 30 min antes |
+| Hospedaje | El día del check-in (9:00) y del check-out (8:00) |
+| Resumen | Cada día del viaje a las 8:00, y la víspera a las 20:00 con los pendientes |
+| Cambios | Cuando el acompañante agrega o cambia algo (máx. uno cada 10 min) |
+
+Las horas usan la zona horaria del teléfono (se actualiza al abrir la app), así siguen al viajero. Las llaves VAPID se crean solas en `api/storage/.vapid.json`. Los recordatorios se revisan cada ~5 min "de paso" con el uso de la app; para que lleguen aunque nadie la abra, programa en hPanel → *Avanzado → Cron Jobs* cada 5 minutos:
+
+```
+php /home/USUARIO/domains/travel.brucecastillo.com/public_html/api/cron.php
+```
+
+**Sin conexión.** El service worker guarda la app y los últimos datos del viaje: itinerario, vuelos y boletos se pueden consultar sin internet; al reconectar se actualiza solo.
+
 ## Asistente con Claude
 
 1. Crea una API key en [console.anthropic.com](https://console.anthropic.com/settings/keys) y agrega saldo a tu cuenta de Anthropic.
