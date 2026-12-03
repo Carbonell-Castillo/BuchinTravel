@@ -8,3 +8,4 @@ api/storage/*
 !api/storage/.gitignore
 *.log
 .DS_Store
+.hostinger/
