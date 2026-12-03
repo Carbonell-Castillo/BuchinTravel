@@ -5,7 +5,7 @@
  * - Sin conexión: las páginas y los datos del viaje se sirven desde la última vez que cargaron.
  *   Con conexión siempre se pide la versión nueva (los cambios en la web se ven al instante).
  */
-const VERSION = "bt-v2";
+const VERSION = "bt-v3";
 const STATIC = `${VERSION}-static`;
 const PAGES = `${VERSION}-pages`;
 const DATA = `${VERSION}-data`;
@@ -55,10 +55,34 @@ async function cacheFirst(request) {
   return res;
 }
 
+/** Compartir → BuchinTravel: guarda los archivos y abre la app para elegir el viaje */
+async function receiveShare(request) {
+  try {
+    const form = await request.formData();
+    const files = form.getAll("files").filter((f) => f && typeof f === "object" && "size" in f && f.size > 0);
+    await caches.delete("bt-share");
+    const cache = await caches.open("bt-share");
+    await Promise.all(
+      files.slice(0, 8).map((f, i) =>
+        cache.put(`/shared/${i}`, new Response(f, { headers: { "content-type": f.type || "application/octet-stream", "x-name": encodeURIComponent(f.name || `archivo-${i + 1}`) } }))
+      )
+    );
+    const text = ["title", "text", "url"].map((k) => form.get(k)).filter((v) => typeof v === "string" && v.trim()).join(" ").trim();
+    if (text) await cache.put("/shared/text", new Response(text));
+    return Response.redirect(`/trips/?shared=${files.length || (text ? "text" : "0")}`, 303);
+  } catch {
+    return Response.redirect("/trips/", 303);
+  }
+}
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
-  if (req.method !== "GET") return;
   const url = new URL(req.url);
+  if (req.method === "POST" && url.origin === self.location.origin && url.pathname === "/share-target/") {
+    event.respondWith(receiveShare(req));
+    return;
+  }
+  if (req.method !== "GET") return;
   if (url.origin !== self.location.origin) return;
 
   if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icons/")) {

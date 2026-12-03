@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { AI_MODEL_LABEL, aiChat, useAiStatus, type AiChatMessage, type AiProposal } from "@/lib/ai";
 import { serializeRoute, STEP_MODES } from "@/lib/route";
 import { geocode } from "@/lib/maps";
+import { takeShared } from "@/lib/share";
 import { countryName } from "@/lib/countries";
 import { addDays, fmtDate, fmtTime, todayISO, tripPhase } from "@/lib/dates";
 import { CATEGORIES } from "@/lib/theme";
@@ -160,7 +161,7 @@ function Proposal({ p, added, busy, onAdd, onReview }: { p: AiProposal; added: b
 }
 
 export function AssistantView() {
-  const { data, me, save, canEdit, refresh } = useTrip();
+  const { data, me, save, canEdit, refresh, param } = useTrip();
   const toast = useToast();
   const { status, error: statusError } = useAiStatus(data.trip.id);
   const [messages, setMessages] = useState<AiChatMessage[]>(() => loadHistory(data.trip.id));
@@ -204,6 +205,22 @@ export function AssistantView() {
       if (x?.preview) URL.revokeObjectURL(x.preview);
       return prev.filter((s) => s.id !== id);
     });
+
+  // Llegó desde Compartir → BuchinTravel: deja listos los archivos y el texto
+  const sharedParam = param("shared");
+  useEffect(() => {
+    if (!sharedParam || !canEdit) return;
+    let alive = true;
+    takeShared().then(({ files, text: t }) => {
+      if (!alive) return;
+      if (files.length) addFiles(files);
+      if (t) setText((prev) => prev || t);
+      if (files.length || t) toast.info("Listo: dime qué hago con lo que compartiste");
+    });
+    return () => {
+      alive = false;
+    };
+  }, [sharedParam, canEdit, addFiles, toast]);
 
   /** Botón "Pegar": capturas del portapapeles */
   const pasteFromClipboard = async () => {

@@ -2,7 +2,7 @@
 
 import { AnimatePresence, motion } from "motion/react";
 import { BedDouble, CalendarDays, Download, Earth, ExternalLink, Inbox, type LucideIcon, MapPin, Pencil, Plane, Sparkles, Ticket, Trash2, Unlink, UploadCloud, TrainFront } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, documentUrl } from "@/lib/api";
 import { countryName } from "@/lib/countries";
 import { fmtDate, parseUTC, relativeTime } from "@/lib/dates";
@@ -21,6 +21,7 @@ import { shortStation } from "@/lib/trip";
 import { trainMode } from "@/lib/trains";
 import { useTrip } from "../TripContext";
 import { AI_READABLE, useAiImport } from "../AiImport";
+import { takeShared } from "@/lib/share";
 
 const CAT_KEYS = Object.keys(DOC_CATEGORIES) as DocCategory[];
 
@@ -199,7 +200,7 @@ function EditDocSheet({ doc, onClose }: { doc: TripDocument; onClose: () => void
 }
 
 export function DocumentsView() {
-  const { data, canEdit, refresh, me } = useTrip();
+  const { data, canEdit, refresh, me, param } = useTrip();
   const toast = useToast();
   const confirm = useConfirm();
   const input = useRef<HTMLInputElement>(null);
@@ -208,6 +209,19 @@ export function DocumentsView() {
   const [editing, setEditing] = useState<TripDocument | null>(null);
   const [drag, setDrag] = useState(false);
   const ai = useAiImport();
+  // Llegó desde Compartir → BuchinTravel: abre "Leer con Claude" con esos archivos
+  const sharedParam = param("shared");
+  const pickFiles = ai.pickFiles;
+  useEffect(() => {
+    if (!sharedParam) return;
+    let alive = true;
+    takeShared().then(({ files }) => {
+      if (alive && files.length) pickFiles(files);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [sharedParam, pickFiles]);
 
   const docs = data.documents.filter((d) => cat === "all" || d.category === cat);
   const used = CAT_KEYS.filter((c) => data.documents.some((d) => d.category === c));

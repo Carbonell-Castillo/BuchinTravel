@@ -89,6 +89,10 @@ Activa SSL en hPanel → *Seguridad → SSL* y "Forzar HTTPS", o descomenta las 
 - Paquete `com.brucecastillo.buchintravel`. El vínculo app ↔ sitio está en `frontend/public/.well-known/assetlinks.json` (huella SHA-256 de la llave); el deploy lo sube aparte porque `.well-known` es del servidor.
 - Recompilar (solo si cambia algo nativo: nombre, ícono, colores, permisos, dominio): `npm run build:android` (o `-- --bump` para subir la versión). Usa el JDK 17, el Android SDK y la llave de `%USERPROFILE%\.buchintravel-android`.
 - **Respaldar** `%USERPROFILE%\.buchintravel-android\keystore\` (la llave y su contraseña): sin ella no se puede publicar una actualización que se instale encima de la actual.
+- **Enlaces que abren la app** (Android App Links): cualquier enlace de `travel.brucecastillo.com` —p. ej. la invitación al viaje— se abre directo en la app si está instalada (Android lo verifica al instalar/actualizar; se ve en *Ajustes → Apps → BuchinTravel → Abrir de forma predeterminada*). En el navegador de Android aparece *Abrir en la app* o *Instalar*.
+- **Compartir → BuchinTravel**: desde Galería, Gmail o WhatsApp se comparten boletos, capturas o PDFs; la app pregunta a qué viaje van y los pasa al asistente o a *Leer boletos con Claude*.
+- **Atajos del ícono** (mantener presionado): Hoy, Boletos, Asistente y Registrar gasto, directo al viaje en curso.
+- **Actualizaciones**: `npm run build:android -- --bump` publica el APK y `/app/version.json`; la app muestra *Nueva versión* cuando la instalada es más vieja.
 - En iPhone / computadora: es una PWA instalable (Safari → Compartir → *Agregar a inicio*; en Chrome/Edge, *Instalar app*).
 
 **Notificaciones push (Web Push, sin Firebase).** Cada persona las activa en *Mi cuenta → Notificaciones* (o con la tarjeta en *Hoy*) y elige qué avisos quiere:

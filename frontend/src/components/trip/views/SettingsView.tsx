@@ -57,7 +57,8 @@ export function SettingsView() {
 
   const share = async (code: string) => {
     const url = inviteUrl(code);
-    const text = `¡Únete a nuestro viaje "${data.trip.name}" en BuchinTravel!`;
+    const when = data.trip.start_date ? ` (${fmtRange(data.trip.start_date, data.trip.end_date)})` : "";
+    const text = `¡Únete a nuestro viaje "${data.trip.name}"${when} en BuchinTravel! Ahí tenemos vuelos, boletos, itinerario y gastos. Toca el enlace (si tienes la app, se abre ahí):`;
     if (navigator.share) {
       try {
         await navigator.share({ title: data.trip.name, text, url });

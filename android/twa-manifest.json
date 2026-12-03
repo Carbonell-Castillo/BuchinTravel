@@ -12,7 +12,7 @@
   "navigationDividerColorDark": "#000000",
   "backgroundColor": "#F6F3EE",
   "enableNotifications": true,
-  "startUrl": "/trips/?source=android",
+  "startUrl": "/trips/?source=android&app=3",
   "iconUrl": "https://travel.brucecastillo.com/icons/icon-512.png",
   "maskableIconUrl": "https://travel.brucecastillo.com/icons/icon-maskable-512.png",
   "monochromeIconUrl": "https://travel.brucecastillo.com/icons/badge-96.png",
@@ -21,19 +21,31 @@
     "path": "C:/Users/bccas/.buchintravel-android/keystore/buchintravel.keystore",
     "alias": "buchintravel"
   },
-  "appVersionName": "1.0.0",
-  "appVersionCode": 2,
+  "appVersionName": "1.0.2",
+  "appVersionCode": 3,
   "shortcuts": [
     {
-      "name": "Mis viajes",
-      "shortName": "Viajes",
-      "url": "https://travel.brucecastillo.com/trips/?source=shortcut",
+      "name": "Hoy del viaje",
+      "shortName": "Hoy",
+      "url": "https://travel.brucecastillo.com/trips/?go=hoy",
       "chosenIconUrl": "https://travel.brucecastillo.com/icons/icon-192.png"
     },
     {
-      "name": "Mi cuenta y avisos",
-      "shortName": "Avisos",
-      "url": "https://travel.brucecastillo.com/account/?source=shortcut",
+      "name": "Mis boletos",
+      "shortName": "Boletos",
+      "url": "https://travel.brucecastillo.com/trips/?go=boletos",
+      "chosenIconUrl": "https://travel.brucecastillo.com/icons/icon-192.png"
+    },
+    {
+      "name": "Preguntar al asistente",
+      "shortName": "Asistente",
+      "url": "https://travel.brucecastillo.com/trips/?go=asistente",
+      "chosenIconUrl": "https://travel.brucecastillo.com/icons/icon-192.png"
+    },
+    {
+      "name": "Registrar gasto",
+      "shortName": "Gasto",
+      "url": "https://travel.brucecastillo.com/trips/?go=gastos&new=1",
       "chosenIconUrl": "https://travel.brucecastillo.com/icons/icon-192.png"
     }
   ],
@@ -53,6 +65,28 @@
   "isMetaQuest": false,
   "fullScopeUrl": "https://travel.brucecastillo.com/",
   "minSdkVersion": 24,
+  "shareTarget": {
+    "action": "https://travel.brucecastillo.com/share-target/",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "files",
+          "accept": [
+            "image/*",
+            "application/pdf",
+            ".pdf",
+            ".pkpass",
+            "application/vnd.apple.pkpass"
+          ]
+        }
+      ]
+    }
+  },
   "orientation": "default",
   "fingerprints": [],
   "additionalTrustedOrigins": [],
@@ -64,5 +98,5 @@
     "standalone",
     "minimal-ui"
   ],
-  "appVersion": "1.0.1"
+  "appVersion": "1.0.2"
 }

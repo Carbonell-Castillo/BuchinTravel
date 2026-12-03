@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "motion/react";
-import { CalendarDays, Luggage, MapPin, Plane, Plus, Ticket } from "lucide-react";
+import { CalendarDays, Luggage, MapPin, Plane, Plus, Sparkles, Ticket } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -22,6 +22,57 @@ import { Sheet } from "@/components/ui/Sheet";
 import { Input } from "@/components/ui/Field";
 import { useToast } from "@/components/ui/Toast";
 import { TripFormSheet } from "@/components/trips/TripForm";
+
+const GO_TABS = new Set(["hoy", "itinerario", "boletos", "asistente", "gastos", "mapa", "vuelos", "trenes", "hospedaje", "checklist"]);
+
+/** "Compartir → BuchinTravel": elige el viaje y qué hacer con lo compartido */
+function SharedSheet({ trips, count, onClose }: { trips: TripSummary[]; count: string; onClose: () => void }) {
+  const router = useRouter();
+  // Primero el viaje en curso, luego los próximos y al final los pasados
+  const rank = (t: TripSummary) => ({ ongoing: 0, upcoming: 1, undated: 2, past: 3 })[tripPhase(t.start_date, t.end_date).phase];
+  const editable = trips.filter((t) => t.role !== "viewer").sort((a, b) => rank(a) - rank(b) || (a.start_date ?? "9999").localeCompare(b.start_date ?? "9999"));
+  const [tripId, setTripId] = useState<number | null>(editable[0]?.id ?? null);
+  const files = Number(count) || 0;
+  const go = (tab: string) => tripId && router.replace(`/trip/?id=${tripId}&tab=${tab}&shared=1`);
+  return (
+    <Sheet open onClose={onClose} title="Compartido a BuchinTravel" subtitle={files ? `${files === 1 ? "1 archivo listo" : `${files} archivos listos`}. ¿A qué viaje van?` : "¿A qué viaje lo agregamos?"} size="sm">
+      <div className="flex flex-col gap-2 pb-2">
+        {editable.length ? (
+          editable.map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setTripId(t.id)}
+              className={"flex items-center gap-3 rounded-2xl p-3 text-left ring-1 transition " + (tripId === t.id ? "bg-ink-900 text-white ring-ink-900" : "bg-sand-50 ring-ink-100 hover:bg-white")}
+            >
+              <span className={"grid h-10 w-10 shrink-0 place-items-center rounded-xl " + (tripId === t.id ? "bg-white/15" : "bg-white text-brand-500 shadow-soft")}>
+                <TripIcon value={t.emoji} className="h-5 w-5" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-bold">{t.name}</span>
+                <span className={"block text-xs " + (tripId === t.id ? "text-white/70" : "text-ink-400")}>{fmtRange(t.start_date, t.end_date) || "Sin fechas"}</span>
+              </span>
+            </button>
+          ))
+        ) : (
+          <p className="rounded-2xl bg-sand-100 p-4 text-sm text-ink-500">Necesitas un viaje donde puedas editar. Crea uno primero.</p>
+        )}
+        {tripId ? (
+          <div className="mt-2 grid gap-2">
+            <Button onClick={() => go("asistente")}>
+              <Sparkles className="h-4.5 w-4.5" /> Pedírselo al asistente
+            </Button>
+            {files ? (
+              <Button variant="secondary" onClick={() => go("boletos")}>
+                <Ticket className="h-4.5 w-4.5" /> Leer boletos con Claude
+              </Button>
+            ) : null}
+            <p className="px-1 text-xs text-ink-400">El asistente agrega vuelos, trenes, hospedajes o entradas al día correcto; también puedes decirle qué hacer.</p>
+          </div>
+        ) : null}
+      </div>
+    </Sheet>
+  );
+}
 
 function PhaseBadge({ trip }: { trip: TripSummary }) {
   const p = tripPhase(trip.start_date, trip.end_date);
@@ -146,6 +197,30 @@ function TripsInner() {
     load();
   }, [load]);
 
+  // Atajos del ícono de la app (?go=hoy|boletos|asistente|gastos&new=1) y Compartir → BuchinTravel (?shared=N)
+  const [shared, setShared] = useState<string | null>(null);
+  useEffect(() => {
+    if (!trips) return;
+    const q = new URLSearchParams(window.location.search);
+    const go = q.get("go");
+    const sh = q.get("shared");
+    if (sh === "retry") {
+      toast.info("Vuelve a compartir: la app ya quedó lista para recibir archivos");
+      window.history.replaceState(null, "", "/trips/");
+      return;
+    }
+    if (sh && sh !== "0") {
+      queueMicrotask(() => setShared(sh));
+      window.history.replaceState(null, "", "/trips/");
+      return;
+    }
+    if (go && GO_TABS.has(go)) {
+      const pick = trips.find((t) => tripPhase(t.start_date, t.end_date).phase === "ongoing") ?? [...trips].filter((t) => ["upcoming", "undated"].includes(tripPhase(t.start_date, t.end_date).phase)).sort((a, b) => (a.start_date ?? "9999").localeCompare(b.start_date ?? "9999"))[0] ?? trips[0];
+      if (pick) router.replace(`/trip/?id=${pick.id}&tab=${go}${q.get("new") === "1" ? "&new=1" : ""}`);
+      else window.history.replaceState(null, "", "/trips/");
+    }
+  }, [trips, router, toast]);
+
   const { featured, upcoming, past } = useMemo(() => {
     const list = trips ?? [];
     const ongoing = list.filter((t) => tripPhase(t.start_date, t.end_date).phase === "ongoing");
@@ -241,6 +316,7 @@ function TripsInner() {
 
       <TripFormSheet open={creating} onClose={() => setCreating(false)} onSaved={(t) => router.push(`/trip/?id=${t.id}&tab=ruta&welcome=1`)} />
       <JoinSheet open={joining} onClose={() => setJoining(false)} />
+      {shared && trips ? <SharedSheet trips={trips} count={shared} onClose={() => setShared(null)} /> : null}
     </div>
   );
 }

@@ -56,7 +56,11 @@ let code = Number(/versionCode (\d+)/.exec(gradle)?.[1] ?? 1);
 if (process.argv.includes("--bump")) {
   code += 1;
   const name = `1.0.${code - 1}`;
-  gradle = gradle.replace(/versionCode \d+/, `versionCode ${code}`).replace(/versionName "[^"]*"/, `versionName "${name}"`);
+  gradle = gradle
+    .replace(/versionCode \d+/, `versionCode ${code}`)
+    .replace(/versionName "[^"]*"/, `versionName "${name}"`)
+    // La web sabe qué versión tiene instalada cada persona (para avisar de actualizaciones)
+    .replace(/(launchUrl: '[^']*?app=)\d+/, `$1${code}`);
   fs.writeFileSync(gradleFile, gradle);
   const twa = path.join(android, "twa-manifest.json");
   if (fs.existsSync(twa)) {
@@ -89,6 +93,10 @@ execFileSync(
   { env, stdio: "inherit", shell: win }
 );
 execFileSync(path.join(bt, win ? "apksigner.bat" : "apksigner"), ["verify", target], { env, stdio: "inherit", shell: win });
+
+// Versión publicada: la app muestra "Hay una nueva versión" si la suya es menor
+const versionName = /versionName "([^"]*)"/.exec(fs.readFileSync(gradleFile, "utf8"))?.[1] ?? String(code);
+fs.writeFileSync(path.join(path.dirname(target), "version.json"), JSON.stringify({ versionCode: code, versionName, updated: new Date().toISOString().slice(0, 10) }, null, 2) + "\n");
 
 const mb = (fs.statSync(target).size / 1024 / 1024).toFixed(1);
 console.log(`\n✔ ${path.relative(root, target)} (${mb} MB, versionCode ${code})`);

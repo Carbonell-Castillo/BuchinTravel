@@ -325,5 +325,14 @@ export function useAiImport() {
     </>
   );
 
-  return { pick, read, element, available: status?.available ?? false };
+  /** Abre la hoja con archivos ya elegidos (p. ej. compartidos desde otra app) */
+  const pickFiles = useCallback(
+    (files: File[], category: DocCategory = "other") => {
+      pick(category);
+      queueMicrotask(() => add(files));
+    },
+    [pick, add]
+  );
+
+  return { pick, pickFiles, read, element, available: status?.available ?? false };
 }

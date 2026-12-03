@@ -2,7 +2,7 @@
 
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowRight, ArrowRightLeft, CalendarDays, HandCoins, Pencil, PieChart, Plus, Search, Target, Users, Wallet, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { addDays, diffDays, eachDay, fmtDate, fmtDayLong, fmtWeekday, todayISO, tripPhase } from "@/lib/dates";
 import { EXPENSE_CATEGORIES } from "@/lib/theme";
 import { cn, firstName, money } from "@/lib/format";
@@ -246,10 +246,19 @@ function BudgetSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
 }
 
 export function ExpensesView() {
-  const { data, canEdit, me } = useTrip();
+  const { data, canEdit, me, param } = useTrip();
   const [budgetOpen, setBudgetOpen] = useState(false);
   const ed = useEditor<Expense>();
   const today = todayISO();
+  // Atajo "Registrar gasto" del ícono de la app (?new=1)
+  const wantsNew = param("new") === "1";
+  const openNew = ed.openNew;
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!wantsNew || !canEdit || opened.current) return;
+    opened.current = true;
+    queueMicrotask(() => openNew());
+  }, [wantsNew, canEdit, openNew]);
   const base = data.trip.currency;
   const currencies = useMemo(() => Array.from(new Set(data.expenses.map((e) => e.currency))), [data.expenses]);
   const multi = currencies.length > 1 || (currencies.length === 1 && currencies[0] !== base);
