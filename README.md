@@ -112,22 +112,29 @@ Las horas usan la zona horaria del teléfono (se actualiza al abrir la app), as�
 php /home/USUARIO/domains/travel.brucecastillo.com/public_html/api/cron.php
 ```
 
+**Costos:** nada de esto requiere servicios de pago. Las notificaciones usan Web Push (servicio gratuito de Google/Chrome, sin Firebase), los recordatorios corren con el uso normal de la app (el Cron Job es opcional e incluido en el hosting) y el APK se publica en el mismo sitio, sin tienda de apps.
+
 **Sin conexión.** El service worker guarda la app y los últimos datos del viaje: itinerario, vuelos y boletos se pueden consultar sin internet; al reconectar se actualiza solo.
 
 ## Correo (recuperar contraseña)
 
 En *Iniciar sesión → ¿Olvidaste tu contraseña?* se pide un enlace por correo (vence en 60 min, un solo uso, máx. 3 por hora por cuenta). Al elegir la nueva contraseña se cierran todas las sesiones, se entra directo y llega un aviso de "tu contraseña cambió". La respuesta es la misma exista o no la cuenta.
 
-**Configurar el envío con Hostinger (una vez):**
+**Sin costo extra.** Por defecto se envía con `mail()` de PHP, incluido en el hosting. Para que llegue mejor a la bandeja de entrada se puede usar SMTP con **una de estas opciones gratuitas** (no hace falta contratar nada):
 
-1. hPanel → *Correos* → crea el buzón, p. ej. `no-reply@brucecastillo.com`, con una contraseña larga.
+- **Buzón de Hostinger** — solo si hPanel → *Correos* lo muestra como incluido en tu plan (si pide pago, no lo crees).
+- **Gmail** — tu cuenta de Gmail con una *contraseña de aplicación* (Cuenta de Google → Seguridad → Verificación en 2 pasos → Contraseñas de aplicaciones). Gratis, hasta ~500 correos al día: `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_USER=tu@gmail.com`.
+
+**Configurar el envío (una vez):**
+
+1. Elige el buzón: el de Hostinger (si viene en tu plan), p. ej. `no-reply@brucecastillo.com`, o tu Gmail.
 2. En GitHub (environment `production`) guarda los datos; el deploy los escribe en el servidor (`api/config.mail.php`, fuera del repo y bloqueado por `.htaccess`):
    ```bash
    gh variable set SMTP_USER --env production --body "no-reply@brucecastillo.com"
    gh secret set SMTP_PASS --env production        # te pide la contraseña del buzón
    gh workflow run "Deploy travel"                 # o cualquier push a main
    ```
-   Opcionales: `SMTP_HOST` (por defecto `smtp.hostinger.com`), `SMTP_PORT` (465) y `MAIL_FROM`.
+   Opcionales: `SMTP_HOST` (por defecto `smtp.hostinger.com`; con Gmail: `gh variable set SMTP_HOST --env production --body smtp.gmail.com`), `SMTP_PORT` (465) y `MAIL_FROM`.
 3. Comprueba en `https://travel.brucecastillo.com/api/health.php` que diga `"mail":"smtp"`.
 
 Sin SMTP se intenta `mail()` de PHP con remitente `no-reply@` del dominio (`"mail":"mail"`); llega menos a la bandeja de entrada. Fuera de GitHub también se puede poner `smtp_*` en `config.local.php` (ver `config.example.php`). En Docker los correos llegan a **Mailpit**: http://localhost:8025.
