@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { AI_MODEL_LABEL, aiChat, useAiStatus, type AiChatMessage, type AiProposal } from "@/lib/ai";
 import { serializeRoute, STEP_MODES } from "@/lib/route";
+import { geocode } from "@/lib/maps";
 import { countryName } from "@/lib/countries";
 import { addDays, fmtDate, fmtTime, todayISO, tripPhase } from "@/lib/dates";
 import { CATEGORIES } from "@/lib/theme";
@@ -335,7 +336,12 @@ export function AssistantView() {
     if (p.kind === "checklist") await save("checklist", { list: p.list, text: p.title });
     else if (p.kind === "note") await save("notes", { title: p.title, content: p.notes ?? "" });
     else if (p.kind === "activity") {
+      // Ubica la dirección para que la actividad aparezca en el mapa
+      const d = p.day ? destinationOn(data, p.day) : undefined;
+      const city = d?.city ?? data.destinations.find((x) => x.id === p.destination_id)?.city ?? "";
+      const at = p.address || city ? await geocode([p.address, city ? `${p.title}, ${city}` : null, p.address && city ? `${p.address}, ${city}` : null], d?.country_code) : null;
       const row = await save<Activity>("activities", {
+        ...(at ?? {}),
         title: p.title,
         category: p.category,
         day: p.day,

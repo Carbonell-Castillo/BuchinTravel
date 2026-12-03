@@ -9,7 +9,7 @@ import { addMinutes, guessCategory, minutesBetween, overlaps } from "@/lib/guess
 import { CATEGORIES, DEST_COLORS, EXPENSE_CATEGORIES, NOTE_COLORS } from "@/lib/theme";
 import { activitiesOn, destinationOn, tripDays } from "@/lib/trip";
 import { bookingPlatform, parseBookingLink, platformIcon, type ParsedBooking } from "@/lib/booking";
-import { isMapsLink, resolveMapsLink, type MapsPlace } from "@/lib/maps";
+import { geocode, isMapsLink, resolveMapsLink, type MapsPlace } from "@/lib/maps";
 import { Spinner } from "@/components/ui/Spinner";
 import { cn } from "@/lib/format";
 import type { Activity, Category, Destination, Expense, ExpenseCategory, Flight, Lodging, Note, Place, Train, TrainMode, TripDocument } from "@/lib/types";
@@ -734,6 +734,19 @@ export function ActivityForm({
       build={() => ({ ...f, ...(f.place_id ? { address: null, lat: null, lng: null } : loc), place_id: f.place_id || null, cost: num(f.cost) })}
       onSaved={async (row) => {
         const saved = row as Activity;
+        // Dirección escrita sin elegir punto en el mapa: se ubica para que salga en el mapa
+        if (saved?.id && saved.lat == null && !saved.place_id && saved.address?.trim()) {
+          const d = destinationOn(data, saved.day);
+          const at = await geocode([saved.address, d?.city ? `${saved.title}, ${d.city}` : null, d?.city ? `${saved.address}, ${d.city}` : null], d?.country_code);
+          if (at) {
+            try {
+              await api(`resource.php?type=activities&id=${saved.id}`, { method: "PUT", body: at });
+              await refresh();
+            } catch {
+              /* opcional */
+            }
+          }
+        }
         // Entradas que ya estaban subidas (asistente, "Desde boleto"): se vinculan a la actividad
         if (pendingDocs.length && saved?.id) {
           for (const [n, d] of pendingDocs.entries()) {

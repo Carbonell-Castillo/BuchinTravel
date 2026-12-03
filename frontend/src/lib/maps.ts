@@ -109,3 +109,25 @@ export async function resolveMapsLink(text: string): Promise<MapsPlace | null> {
   }
   return p.lat != null || p.name ? p : null;
 }
+
+/**
+ * Ubica una dirección o lugar escrito ("Rue de Rivoli, 75001 París (Pirámide del Louvre)").
+ * Prueba varias versiones: tal cual, sin paréntesis, solo el nombre + ciudad.
+ */
+export async function geocode(queries: (string | null | undefined)[], countryCode?: string | null): Promise<{ lat: number; lng: number } | null> {
+  const tried = new Set<string>();
+  const list = queries
+    .flatMap((q) => (q ? [q, q.replace(/\s*\([^)]*\)/g, "")] : []))
+    .map((q) => q.replace(/\s+/g, " ").trim())
+    .filter((q) => q.length >= 3 && !tried.has(q.toLowerCase()) && tried.add(q.toLowerCase()));
+  for (const q of list.slice(0, 5)) {
+    try {
+      const r = (await nominatim("search", { q, limit: "1", ...(countryCode ? { countrycodes: countryCode.toLowerCase() } : {}) })) as { lat: string; lon: string }[] | null;
+      if (r?.[0]) return { lat: Number(Number(r[0].lat).toFixed(7)), lng: Number(Number(r[0].lon).toFixed(7)) };
+    } catch {
+      /* siguiente intento */
+    }
+    await new Promise((res) => setTimeout(res, 1100)); // Nominatim: 1 petición por segundo
+  }
+  return null;
+}

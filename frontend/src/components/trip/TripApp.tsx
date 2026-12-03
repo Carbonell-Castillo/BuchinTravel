@@ -35,6 +35,7 @@ import { NotesView } from "./views/NotesView";
 import { ChecklistView } from "./views/ChecklistView";
 import { CalendarHints } from "@/components/ui/DatePicker";
 import { destinationOn } from "@/lib/trip";
+import { geocode } from "@/lib/maps";
 import { ExpensesView } from "./views/ExpensesView";
 import { ActivityView } from "./views/ActivityView";
 import { SettingsView } from "./views/SettingsView";
@@ -111,6 +112,54 @@ function TripInner() {
       if (a.status === 404 || a.status === 403 || !loaded.current) setError(a.message);
     }
   }, [tripId]);
+
+  // Actividades con dirección pero sin punto en el mapa (p. ej. creadas por el asistente):
+  // se ubican una vez en segundo plano para que aparezcan en el mapa y en la ruta del día.
+  const geoRunning = useRef(false);
+  useEffect(() => {
+    if (!data || data.role === "viewer" || geoRunning.current) return;
+    const triedKey = "bt_geo_tried";
+    let tried: Record<string, number> = {};
+    try {
+      tried = JSON.parse(localStorage.getItem(triedKey) ?? "{}");
+    } catch {
+      /* nada */
+    }
+    const week = 7 * 24 * 3600_000;
+    const missing = data.activities.filter((a) => a.lat == null && !a.place_id && a.address?.trim() && !(Date.now() - (tried[a.id] ?? 0) < week)).slice(0, 6);
+    if (!missing.length) return;
+    geoRunning.current = true;
+    (async () => {
+      let changed = false;
+      for (const a of missing) {
+        const dest = destinationOn(data, a.day);
+        const city = dest?.city ?? "";
+        const at = await geocode([a.address, city ? `${a.title}, ${city}` : null, city ? `${a.address}, ${city}` : null], dest?.country_code);
+        if (at) {
+          try {
+            await api(`resource.php?type=activities&id=${a.id}`, { method: "PUT", body: { lat: at.lat, lng: at.lng } });
+            changed = true;
+          } catch {
+            tried[a.id] = Date.now(); // sin permiso o sin red: no reintentar en cada sincronización
+          }
+        } else {
+          tried[a.id] = Date.now();
+          try {
+            localStorage.setItem(triedKey, JSON.stringify(tried));
+          } catch {
+            /* nada */
+          }
+        }
+      }
+      try {
+        localStorage.setItem(triedKey, JSON.stringify(tried));
+      } catch {
+        /* nada */
+      }
+      if (changed) await refresh();
+      geoRunning.current = false;
+    })();
+  }, [data, refresh]);
 
   // Aviso cuando tu acompañante hizo cambios (llegan con la sincronización)
   useEffect(() => {
