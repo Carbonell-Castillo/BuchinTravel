@@ -1,0 +1,420 @@
+"use client";
+
+import { AnimatePresence, motion } from "motion/react";
+import { BedDouble, CalendarDays, Check, CloudSun, Lightbulb, LogIn, LogOut, Plane, PlaneLanding, Plus, Umbrella } from "lucide-react";
+import { dayCoords, useWeather, weatherInfo } from "@/lib/weather";
+import { useEffect, useState } from "react";
+import { countryName } from "@/lib/countries";
+import { diffDays, fmtDate, fmtDayLong, fmtTime, fmtWeekday, todayISO } from "@/lib/dates";
+import { CATEGORIES } from "@/lib/theme";
+import { activityCoords, dayEvents, destinationOn, eventInfo, lodgingOn, tripDays, type DayEvent } from "@/lib/trip";
+import { cn } from "@/lib/format";
+import type { Activity } from "@/lib/types";
+import { Badge, EmptyState, Flag, Segmented, SectionHeader } from "@/components/ui/Bits";
+import { Button } from "@/components/ui/Button";
+import { useToast } from "@/components/ui/Toast";
+import { TripMap, type MapMarker } from "@/components/map";
+import { useGeo } from "../Geo";
+import { ActivityCard } from "../cards";
+import { useActivityDetail } from "../ActivityDetail";
+import { QuickAdd } from "../QuickAdd";
+import { ActivityForm } from "../forms";
+import { useEditor } from "../useEditor";
+import { useTrip } from "../TripContext";
+
+function DayStatus({ day }: { day: string }) {
+  const today = todayISO();
+  if (day === today) return <Badge className="bg-brand-500 text-white">Hoy</Badge>;
+  if (day < today)
+    return (
+      <Badge className="bg-emerald-50 text-emerald-700">
+        <Check className="h-3 w-3" /> Vivido
+      </Badge>
+    );
+  const n = diffDays(today, day);
+  return <Badge>{n === 1 ? "Mañana" : `En ${n} días`}</Badge>;
+}
+
+/** Hora de la línea de tiempo: "1:00" grande y "p.m." abajo */
+/** Pronóstico del día (Open-Meteo, hasta 16 días adelante) */
+function DayWeather({ day }: { day: string }) {
+  const { data } = useTrip();
+  const w = useWeather(dayCoords(data, day), day);
+  if (!w) return null;
+  const info = weatherInfo(w.code);
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-800" title={info.label}>
+      <info.icon className="h-4 w-4" /> {w.max}° / {w.min}°
+      {w.rain != null && w.rain >= 30 ? (
+        <span className="inline-flex items-center gap-0.5 text-sky-600">
+          <Umbrella className="h-3 w-3" /> {w.rain}%
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function TimeLabel({ time }: { time: string | null }) {
+  const label = time ? fmtTime(time) : "";
+  const [hm, ...rest] = label.split(/\s+/);
+  return (
+    <div className="pt-2.5 text-right">
+      {label ? (
+        <>
+          <p className="font-display text-[15px] font-bold leading-none text-ink-800 sm:text-base">{hm}</p>
+          <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-wide text-ink-400">{rest.join(" ")}</p>
+        </>
+      ) : (
+        <p className="text-[11px] font-semibold text-ink-300">Sin hora</p>
+      )}
+    </div>
+  );
+}
+
+function EventLabel({ e }: { e: Exclude<DayEvent, { kind: "activity" }> }) {
+  const info = eventInfo(e);
+  return (
+    <>
+      <info.icon className="h-4 w-4 shrink-0" />
+      <span className="truncate">{info.text}</span>
+    </>
+  );
+}
+
+function CatIcon({ category, className }: { category: Activity["category"]; className?: string }) {
+  const cat = CATEGORIES[category] ?? CATEGORIES.other;
+  return <cat.icon className={className} style={{ color: cat.color }} />;
+}
+
+function EventRow({ e }: { e: Exclude<DayEvent, { kind: "activity" }> }) {
+  const map = {
+    "flight-dep": { icon: Plane, text: `Vuelo ${e.kind === "flight-dep" ? `${e.flight.from_code} → ${e.flight.to_code}${e.flight.flight_number ? ` · ${e.flight.flight_number}` : ""}` : ""}`, tone: "bg-sky-50 text-sky-800" },
+    "flight-arr": { icon: PlaneLanding, text: e.kind === "flight-arr" ? `Llegas a ${e.flight.to_city || e.flight.to_code}` : "", tone: "bg-sky-50 text-sky-800" },
+    "check-in": { icon: LogIn, text: e.kind === "check-in" ? `Check-in · ${e.lodging.name}` : "", tone: "bg-blue-50 text-blue-800" },
+    "check-out": { icon: LogOut, text: e.kind === "check-out" ? `Check-out · ${e.lodging.name}` : "", tone: "bg-amber-50 text-amber-800" },
+  }[e.kind];
+  const Icon = map.icon;
+  return (
+    <div className={cn("flex items-center gap-3 rounded-2xl px-4 py-3 text-sm font-semibold", map.tone)}>
+      <Icon className="h-4.5 w-4.5 shrink-0" />
+      <span className="min-w-0 flex-1 truncate">{map.text}</span>
+    </div>
+  );
+}
+
+function DayDetail({ day, index, onAdd, onEdit }: { day: string; index: number; onAdd: (d: Partial<Activity>) => void; onEdit: (a: Activity) => void }) {
+  const { data, canEdit, save } = useTrip();
+  const geoPos = useGeo().pos;
+  const toast = useToast();
+  const dest = destinationOn(data, day);
+  const lodging = lodgingOn(data, day);
+  const events = dayEvents(data, day);
+  const acts = events.filter((e): e is Extract<DayEvent, { kind: "activity" }> => e.kind === "activity").map((e) => e.activity);
+  const doneCount = acts.filter((a) => a.done).length;
+
+  // Numeración de pines: solo actividades con ubicación
+  const numbered = new Map<number, number>();
+  let pin = 0;
+  for (const a of acts) if (activityCoords(data, a)) numbered.set(a.id, ++pin);
+
+  const markers: MapMarker[] = acts.flatMap((a) => {
+    const c = activityCoords(data, a);
+    if (!c) return [];
+    const cat = CATEGORIES[a.category] ?? CATEGORIES.other;
+    return [{ id: `a${a.id}`, lat: c.lat, lng: c.lng, icon: cat.icon, color: cat.color, title: a.title, subtitle: a.start_time ? fmtTime(a.start_time) : undefined, kindLabel: cat.label, num: numbered.get(a.id) }];
+  });
+  if (lodging?.lat != null && lodging.lng != null) {
+    markers.push({ id: `l${lodging.id}`, lat: lodging.lat, lng: lodging.lng, icon: BedDouble, color: "#1e40af", title: lodging.name, kindLabel: "Hospedaje" });
+  }
+  const route = acts.map((a) => activityCoords(data, a)).filter(Boolean).map((c) => [c!.lat, c!.lng] as [number, number]);
+
+  // Ideas: lugares guardados en este destino que aún no están en el itinerario
+  const ideas = data.places.filter((p) => !p.visited && !data.activities.some((a) => a.place_id === p.id) && (!dest || !p.destination_id || p.destination_id === dest.id)).slice(0, 6);
+
+  const quickAdd = async (placeId: number) => {
+    const p = data.places.find((x) => x.id === placeId)!;
+    try {
+      await save("activities", { day, title: p.name, category: p.category, place_id: p.id });
+      toast.success(`${p.name} agregado al día ${index + 1}`);
+    } catch (e) {
+      toast.error(e);
+    }
+  };
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-[1fr_minmax(0,380px)]">
+      <div className="flex min-w-0 flex-col gap-3">
+        <div className="card flex flex-wrap items-center justify-between gap-3 p-5" style={dest?.color ? { boxShadow: `inset 4px 0 0 ${dest.color}` } : undefined}>
+          <div className="min-w-0">
+            <p className="text-xs font-bold uppercase tracking-widest text-ink-300">Día {index + 1}</p>
+            <h2 className="text-xl font-bold sm:text-2xl">{fmtDayLong(day)}</h2>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-ink-500">
+              {dest ? (
+                <span className="flex items-center gap-1.5 font-semibold">
+                  <Flag code={dest.country_code} size={13} /> {dest.city || countryName(dest.country_code)}
+                </span>
+              ) : null}
+              {lodging ? (
+                <span className="flex items-center gap-1 text-ink-400">
+                  <BedDouble className="h-3.5 w-3.5" /> {lodging.name}
+                </span>
+              ) : null}
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {acts.length ? <span className="text-xs font-semibold text-ink-400">{doneCount}/{acts.length} hechas</span> : null}
+            <DayStatus day={day} />
+            <DayWeather day={day} />
+          </div>
+        </div>
+
+        {events.length ? (
+          <div className="relative flex flex-col gap-3 before:absolute before:bottom-6 before:left-[calc(2.75rem+0.5rem+5px)] before:top-6 before:w-0.5 before:rounded-full before:bg-ink-900/10 sm:before:left-[calc(4rem+0.5rem+5px)]">
+            <AnimatePresence initial={false}>
+              {events.map((e) => (
+                <motion.div
+                  key={e.kind === "activity" ? `a${e.activity.id}` : `${e.kind}-${"flight" in e ? e.flight.id : e.lodging.id}`}
+                  layout
+                  initial={{ opacity: 0, x: -10 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: 10 }}
+                  className="relative grid grid-cols-[2.75rem_12px_minmax(0,1fr)] gap-x-2 sm:grid-cols-[4rem_12px_minmax(0,1fr)]"
+                >
+                  <TimeLabel time={e.time} />
+                  <span
+                    className={cn(
+                      "relative z-10 mt-4 h-3 w-3 rounded-full ring-4 ring-sand-100",
+                      e.kind === "activity" ? (e.activity.done ? "bg-emerald-500" : "bg-brand-500") : "bg-sky-500"
+                    )}
+                  />
+                  {e.kind === "activity" ? <ActivityCard activity={e.activity} index={numbered.get(e.activity.id)} onOpen={() => onEdit(e.activity)} /> : <EventRow e={e} />}
+                </motion.div>
+              ))}
+            </AnimatePresence>
+          </div>
+        ) : (
+          <EmptyState
+            icon={CloudSun}
+            title="Día libre"
+            text="Aún no hay planes para este día. Agrega actividades, comidas o visitas."
+            action={
+              canEdit ? (
+                <Button onClick={() => onAdd({ day })}>
+                  <Plus className="h-4.5 w-4.5" /> Agregar actividad
+                </Button>
+              ) : null
+            }
+          />
+        )}
+
+        {canEdit ? <QuickAdd day={day} onMore={onAdd} /> : null}
+
+        {canEdit && ideas.length ? (
+          <div className="mt-2">
+            <p className="mb-2 flex items-center gap-1.5 px-1 text-sm font-bold text-ink-500"><Lightbulb className="h-4 w-4 text-amber-500" /> Ideas de tus lugares guardados</p>
+            <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0">
+              {ideas.map((p) => (
+                <button
+                  key={p.id}
+                  onClick={() => quickAdd(p.id)}
+                  className="inline-flex shrink-0 items-center gap-2 rounded-full bg-white px-3.5 py-2 text-sm font-semibold text-ink-700 shadow-soft ring-1 ring-ink-900/5 transition hover:ring-brand-300"
+                >
+                  <CatIcon category={p.category} className="h-4 w-4" /> {p.name}
+                  <Plus className="h-3.5 w-3.5 text-brand-500" />
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {markers.length ? (
+        <div className="lg:sticky lg:top-6 lg:self-start">
+          <TripMap markers={markers} route={route} me={geoPos} className="h-72 rounded-3xl shadow-soft ring-1 ring-ink-900/5 lg:h-[calc(100dvh-8rem)] lg:max-h-[560px]" />
+          <p className="mt-2 px-1 text-xs text-ink-400">Los números siguen el orden del día.</p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function AllDays({ days, onEdit }: { days: string[]; onEdit: (a: Activity) => void }) {
+  const { data, go } = useTrip();
+  return (
+    <div className="flex flex-col gap-4">
+      {days.map((d, i) => {
+        const dest = destinationOn(data, d);
+        const ev = dayEvents(data, d);
+        return (
+          <motion.section key={d} initial={{ opacity: 0, y: 10 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: "-40px" }} className="card p-5">
+            <button onClick={() => go("itinerario", { day: d, view: "day" })} className="flex w-full items-center justify-between gap-3 text-left">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-widest text-ink-300">Día {i + 1}</p>
+                <h3 className="text-lg font-bold">{fmtDayLong(d)}</h3>
+              </div>
+              <div className="flex items-center gap-2">
+                {dest ? <Flag code={dest.country_code} size={14} /> : null}
+                <DayStatus day={d} />
+              </div>
+            </button>
+            {ev.length ? (
+              <ul className="mt-3 flex flex-col gap-1">
+                {ev.map((e, j) => (
+                  <li key={j} className="flex items-center gap-3 rounded-xl px-2 py-1.5 text-sm hover:bg-sand-100">
+                    <span className="w-[4.5rem] shrink-0 whitespace-nowrap text-right text-xs font-bold text-ink-400">{e.time ? fmtTime(e.time) : "—"}</span>
+                    {e.kind === "activity" ? (
+                      <button onClick={() => onEdit(e.activity)} className={cn("flex min-w-0 flex-1 items-center gap-2 text-left font-semibold", e.activity.done ? "text-ink-300 line-through" : "text-ink-700")}>
+                        <CatIcon category={e.activity.category} className="h-4 w-4 shrink-0" />
+                        <span className="truncate">{e.activity.title}</span>
+                      </button>
+                    ) : (
+                      <span className="flex min-w-0 flex-1 items-center gap-2 font-semibold text-sky-800">
+                        <EventLabel e={e} />
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-2 text-sm text-ink-300">Día libre</p>
+            )}
+          </motion.section>
+        );
+      })}
+    </div>
+  );
+}
+
+export function ItineraryView() {
+  const { data, canEdit, param, go } = useTrip();
+  const days = tripDays(data);
+  const today = todayISO();
+  const view = param("view") === "all" ? "all" : "day";
+  const requested = param("day");
+  const initial = requested && days.includes(requested) ? requested : days.includes(today) ? today : (days.find((d) => d >= today) ?? days[0]);
+  const [selected, setSelected] = useState(initial);
+  const ed = useEditor<Activity>();
+  const detail = useActivityDetail();
+  const focusActivity = param("activity");
+
+  useEffect(() => {
+    if (requested && days.includes(requested)) queueMicrotask(() => setSelected(requested));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requested]);
+
+  // Abre el detalle si se llega con ?activity=ID (p. ej. desde Hoy)
+  const { openDetail } = detail;
+  useEffect(() => {
+    const id = Number(focusActivity);
+    if (id && data.activities.some((a) => a.id === id)) queueMicrotask(() => openDetail(id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusActivity, openDetail]);
+
+  useEffect(() => {
+    if (selected) document.getElementById(`chip-${selected}`)?.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+  }, [selected, view]);
+
+  if (!days.length) {
+    return (
+      <>
+        <SectionHeader title="Itinerario" />
+        <EmptyState
+          icon={CalendarDays}
+          title="Primero, las fechas"
+          text="Define cuándo sales y cuándo regresas para armar el plan día por día."
+          action={
+            canEdit ? (
+              <Button onClick={() => go("ajustes")}>Poner fechas del viaje</Button>
+            ) : null
+          }
+        />
+      </>
+    );
+  }
+
+  const idx = Math.max(0, days.indexOf(selected ?? days[0]));
+  const day = days[idx];
+
+  return (
+    <div>
+      <SectionHeader
+        title="Itinerario"
+        subtitle={`${days.length} días · ${data.activities.length} actividades planeadas`}
+        action={
+          <>
+            <Segmented
+              layoutId="itin-view"
+              value={view}
+              onChange={(v) => go("itinerario", { view: v, day })}
+              options={[
+                { value: "day", label: "Por día" },
+                { value: "all", label: "Todo" },
+              ]}
+            />
+            {canEdit ? (
+              <Button onClick={() => ed.openNew({ day })} className="hidden sm:inline-flex">
+                <Plus className="h-4.5 w-4.5" /> Actividad
+              </Button>
+            ) : null}
+          </>
+        }
+      />
+
+      {view === "all" ? (
+        <AllDays days={days} onEdit={detail.openDetail} />
+      ) : (
+        <>
+          <div className="no-scrollbar -mx-4 mb-5 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:px-0">
+            {days.map((d, i) => {
+              const dest = destinationOn(data, d);
+              const active = d === day;
+              const isToday = d === today;
+              const count = data.activities.filter((a) => a.day === d).length;
+              return (
+                <button
+                  id={`chip-${d}`}
+                  key={d}
+                  onClick={() => setSelected(d)}
+                  className={cn(
+                    "relative flex shrink-0 flex-col items-start rounded-2xl px-3.5 py-2.5 text-left transition",
+                    active ? "text-white" : d < today ? "bg-white/60 text-ink-400" : "bg-white text-ink-700 shadow-soft"
+                  )}
+                >
+                  {active ? <motion.span layoutId="day-chip" className="absolute inset-0 rounded-2xl bg-ink-900" transition={{ type: "spring", stiffness: 500, damping: 38 }} /> : null}
+                  <span className="relative flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide opacity-70">
+                    Día {i + 1}
+                    {isToday ? <span className="h-1.5 w-1.5 rounded-full bg-brand-500" /> : null}
+                  </span>
+                  <span className="relative flex items-center gap-1.5 text-sm font-bold">
+                    {fmtWeekday(d)} {fmtDate(d)}
+                    {dest ? <Flag code={dest.country_code} size={10} /> : null}
+                  </span>
+                  {count ? <span className="relative text-[11px] font-medium opacity-60">{count} {count === 1 ? "plan" : "planes"}</span> : <span className="relative text-[11px] font-medium opacity-40">libre</span>}
+                </button>
+              );
+            })}
+          </div>
+          <AnimatePresence mode="wait">
+            <motion.div key={day} initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: 0.2 }}>
+              <DayDetail day={day} index={idx} onAdd={ed.openNew} onEdit={detail.openDetail} />
+            </motion.div>
+          </AnimatePresence>
+        </>
+      )}
+
+      {canEdit ? (
+        <motion.button
+          whileTap={{ scale: 0.9 }}
+          onClick={() => ed.openNew({ day })}
+          className="fixed bottom-24 right-4 z-30 grid h-14 w-14 place-items-center rounded-full bg-brand-500 text-white shadow-[0_12px_30px_-8px_rgb(249_93_53/0.8)] sm:hidden"
+          aria-label="Agregar actividad"
+        >
+          <Plus className="h-6 w-6" />
+        </motion.button>
+      ) : null}
+
+      <ActivityForm key={ed.key} open={ed.open} onClose={ed.close} item={ed.item} />
+      {detail.element}
+    </div>
+  );
+}

@@ -1,0 +1,60 @@
+# Levanta todo con:  docker compose up -d --build
+# App:        http://localhost:8080
+# phpMyAdmin: docker compose --profile tools up -d  →  http://localhost:8081
+name: buchintravel
+
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-buchintravel}
+      MYSQL_USER: ${DB_USER:-buchin}
+      MYSQL_PASSWORD: ${DB_PASS:-buchin_secret}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASS:-root_secret}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    volumes:
+      - db_data:/var/lib/mysql
+      - ./api/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root", "-p${DB_ROOT_PASS:-root_secret}"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  app:
+    build: .
+    image: buchintravel:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_NAME: ${DB_NAME:-buchintravel}
+      DB_USER: ${DB_USER:-buchin}
+      DB_PASS: ${DB_PASS:-buchin_secret}
+      APP_SECRET: ${APP_SECRET:-}
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+      MAX_TRIP_MEMBERS: ${MAX_TRIP_MEMBERS:-2}
+      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      APP_DEBUG: ${APP_DEBUG:-false}
+      AI_MODEL: ${AI_MODEL:-claude-sonnet-5-5}
+    ports:
+      - "${APP_PORT:-8080}:80"
+    volumes:
+      - uploads:/var/www/html/api/storage
+
+  phpmyadmin:
+    image: phpmyadmin:5
+    profiles: ["tools"]
+    depends_on: [db]
+    environment:
+      PMA_HOST: db
+    ports:
+      - "8081:80"
+
+volumes:
+  db_data:
+  uploads:

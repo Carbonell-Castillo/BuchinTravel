@@ -1,0 +1,223 @@
+export type Role = "owner" | "editor" | "viewer";
+
+export interface User {
+  id: number;
+  name: string;
+  email: string;
+  color: string;
+}
+
+export interface Member extends User {
+  role: Role;
+  joined_at: string;
+}
+
+export interface Trip {
+  id: number;
+  owner_id: number;
+  name: string;
+  description: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  cover: string | null;
+  /** null = foto automática del destino · "none" = solo color · URL = foto elegida */
+  cover_photo: string | null;
+  emoji: string | null;
+  currency: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TripSummary extends Trip {
+  role: Role;
+  members: Member[];
+  destinations: { country_code: string; city: string | null }[];
+  counts: { flights: number; places: number; activities: number };
+}
+
+interface Row {
+  id: number;
+  trip_id: number;
+  created_by: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Destination extends Row {
+  country_code: string;
+  city: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  color: string | null;
+  notes: string | null;
+  sort_order: number;
+}
+
+export interface Flight extends Row {
+  airline: string | null;
+  flight_number: string | null;
+  from_code: string;
+  from_city: string | null;
+  to_code: string;
+  to_city: string | null;
+  depart_at: string;
+  arrive_at: string | null;
+  terminal: string | null;
+  gate: string | null;
+  seats: string | null;
+  booking_ref: string | null;
+  baggage: string | null;
+  notes: string | null;
+}
+
+export interface Lodging extends Row {
+  destination_id: number | null;
+  name: string;
+  address: string | null;
+  lat: number | null;
+  lng: number | null;
+  check_in: string | null;
+  check_out: string | null;
+  confirmation: string | null;
+  phone: string | null;
+  url: string | null;
+  cost: number | null;
+  notes: string | null;
+}
+
+export type Category =
+  | "food"
+  | "cafe"
+  | "bar"
+  | "sight"
+  | "museum"
+  | "nature"
+  | "shopping"
+  | "tour"
+  | "transport"
+  | "other";
+
+export interface Place extends Row {
+  destination_id: number | null;
+  name: string;
+  category: Category;
+  address: string | null;
+  lat: number | null;
+  lng: number | null;
+  url: string | null;
+  price_level: number | null;
+  must_go: boolean;
+  visited: boolean;
+  rating: number | null;
+  notes: string | null;
+}
+
+export interface Activity extends Row {
+  day: string;
+  start_time: string | null;
+  end_time: string | null;
+  title: string;
+  category: Category;
+  place_id: number | null;
+  address: string | null;
+  lat: number | null;
+  lng: number | null;
+  cost: number | null;
+  done: boolean;
+  notes: string | null;
+}
+
+export type DocCategory = "flight" | "lodging" | "entry" | "transport" | "insurance" | "id" | "other";
+export type EntityType = "flights" | "lodgings" | "places" | "activities" | "destinations";
+
+export interface TripDocument {
+  id: number;
+  trip_id: number;
+  category: DocCategory;
+  label: string;
+  entity_type: EntityType | null;
+  entity_id: number | null;
+  original_name: string;
+  mime: string;
+  size_bytes: number;
+  uploaded_by: number | null;
+  created_at: string;
+}
+
+export interface Note extends Row {
+  title: string | null;
+  content: string | null;
+  color: string | null;
+  pinned: boolean;
+}
+
+export interface ChecklistItem extends Row {
+  list: "departure" | "packing" | "todo";
+  section: string | null;
+  text: string;
+  done: boolean;
+  assigned_to: number | null;
+  sort_order: number;
+}
+
+export type ExpenseCategory = "food" | "lodging" | "transport" | "flights" | "activities" | "shopping" | "other";
+
+export interface Expense extends Row {
+  title: string;
+  amount: number;
+  currency: string;
+  category: ExpenseCategory;
+  spent_on: string | null;
+  paid_by: number | null;
+  shared: boolean;
+  notes: string | null;
+}
+
+export interface LogEntry {
+  id: number;
+  user_id: number | null;
+  user_name: string | null;
+  user_color: string | null;
+  action: string;
+  entity_type: string | null;
+  entity_id: number | null;
+  summary: string;
+  created_at: string;
+}
+
+export interface Invite {
+  id: number;
+  code: string;
+  role: "editor" | "viewer";
+  created_at: string;
+  expires_at: string;
+}
+
+export interface TripBundle {
+  trip: Trip;
+  role: Role;
+  members: Member[];
+  max_members: number;
+  destinations: Destination[];
+  flights: Flight[];
+  lodgings: Lodging[];
+  places: Place[];
+  activities: Activity[];
+  notes: Note[];
+  checklist: ChecklistItem[];
+  expenses: Expense[];
+  documents: TripDocument[];
+  activity: LogEntry[];
+  invites: Invite[];
+}
+
+/** Nombre del recurso en la API genérica (resource.php?type=) */
+export type ResourceType =
+  | "destinations"
+  | "flights"
+  | "lodgings"
+  | "places"
+  | "activities"
+  | "notes"
+  | "checklist"
+  | "expenses";

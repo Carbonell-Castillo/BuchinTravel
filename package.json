@@ -1,0 +1,12 @@
+{
+  "name": "buchintravel",
+  "private": true,
+  "description": "Organizador de viajes: Next.js estático + API PHP",
+  "scripts": {
+    "dev": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "build:hostinger": "node deploy/build-hostinger.mjs",
+    "docker:up": "docker compose up -d --build",
+    "docker:down": "docker compose down"
+  }
+}

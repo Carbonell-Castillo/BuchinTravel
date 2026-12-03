@@ -1,0 +1,80 @@
+<?php
+/**
+ * Migraciones automáticas de la base de datos.
+ *
+ * Al actualizar la app en Hostinger no hay que tocar phpMyAdmin: la primera
+ * petición detecta la versión del esquema (guardada en storage/.schema-version)
+ * y aplica los cambios pendientes. Cada paso es idempotente y un fallo no
+ * tumba la API: se registra en el log y se reintenta en la siguiente petición.
+ */
+declare(strict_types=1);
+
+const SCHEMA_VERSION = 3;
+
+function schema_version_file(): string
+{
+    return rtrim((string) config('storage_path'), '/\\') . '/.schema-version';
+}
+
+function column_exists(PDO $pdo, string $table, string $column): bool
+{
+    // SHOW COLUMNS no admite parámetros preparados en MySQL: se usa information_schema
+    $st = $pdo->prepare('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?');
+    $st->execute([$table, $column]);
+    return (int) $st->fetchColumn() > 0;
+}
+
+function maybe_migrate(PDO $pdo): void
+{
+    $file = schema_version_file();
+    $current = is_file($file) ? (int) trim((string) @file_get_contents($file)) : 0;
+    if ($current >= SCHEMA_VERSION) {
+        return;
+    }
+    // Base aún sin instalar: install.php se encarga
+    if (!$pdo->query("SHOW TABLES LIKE 'users'")->fetch()) {
+        return;
+    }
+
+    try {
+        migrate_v2($pdo);
+        migrate_v3($pdo);
+    } catch (Throwable $e) {
+        error_log('[BuchinTravel] Migración fallida: ' . $e->getMessage());
+        return;
+    }
+
+    try {
+        ensure_dir(dirname($file));
+        file_put_contents($file, (string) SCHEMA_VERSION, LOCK_EX);
+    } catch (Throwable $e) {
+        error_log('[BuchinTravel] No se pudo guardar la versión del esquema: ' . $e->getMessage());
+    }
+}
+
+/** v2: claves de IA + checklist con secciones y la lista "antes de salir" */
+function migrate_v2(PDO $pdo): void
+{
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS user_ai_keys (
+            user_id INT UNSIGNED PRIMARY KEY,
+            key_enc TEXT NOT NULL,
+            key_hint VARCHAR(16) NOT NULL,
+            share_with_trips TINYINT(1) NOT NULL DEFAULT 1,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            CONSTRAINT fk_ai_keys_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+    );
+    if (!column_exists($pdo, 'checklist_items', 'section')) {
+        $pdo->exec('ALTER TABLE checklist_items ADD COLUMN section VARCHAR(40) NULL AFTER list');
+    }
+}
+
+/** v3: foto de portada del viaje (Wikimedia) */
+function migrate_v3(PDO $pdo): void
+{
+    if (!column_exists($pdo, 'trips', 'cover_photo')) {
+        $pdo->exec('ALTER TABLE trips ADD COLUMN cover_photo VARCHAR(600) NULL AFTER cover');
+    }
+}

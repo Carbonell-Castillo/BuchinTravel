@@ -1,0 +1,10 @@
+node_modules/
+build/
+.env
+api/config.local.php
+api/vendor/
+api/storage/*
+!api/storage/.htaccess
+!api/storage/.gitignore
+*.log
+.DS_Store

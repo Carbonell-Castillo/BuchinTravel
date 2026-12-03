@@ -1,0 +1,17 @@
+{
+    "name": "buchintravel/api",
+    "description": "API PHP de BuchinTravel",
+    "type": "project",
+    "require": {
+        "php": ">=8.2",
+        "anthropic-ai/sdk": "^1.14",
+        "guzzlehttp/guzzle": "^7"
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "sort-packages": true,
+        "platform": {
+            "php": "8.2.0"
+        }
+    }
+}

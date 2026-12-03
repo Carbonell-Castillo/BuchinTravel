@@ -1,0 +1,158 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-outfit), var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+
+  --color-sand-50: #fbfaf7;
+  --color-sand-100: #f6f3ee;
+  --color-sand-200: #ece6dc;
+  --color-sand-300: #ddd3c4;
+
+  --color-ink-50: #f2f4f8;
+  --color-ink-100: #e3e7ef;
+  --color-ink-200: #c7cedc;
+  --color-ink-300: #9ba6bb;
+  --color-ink-400: #6f7b93;
+  --color-ink-500: #4f5b73;
+  --color-ink-600: #3a4559;
+  --color-ink-700: #2a3446;
+  --color-ink-800: #1c2433;
+  --color-ink-900: #121826;
+  --color-ink-950: #0a0e17;
+
+  --color-brand-50: #fff3ef;
+  --color-brand-100: #ffe3d9;
+  --color-brand-200: #ffc4b0;
+  --color-brand-300: #ff9e80;
+  --color-brand-400: #ff7a55;
+  --color-brand-500: #f95d35;
+  --color-brand-600: #e3441c;
+  --color-brand-700: #bc3414;
+  --color-brand-800: #962c15;
+  --color-brand-900: #7a2815;
+
+  --shadow-soft: 0 1px 2px rgb(18 24 38 / 0.04), 0 8px 24px -12px rgb(18 24 38 / 0.12);
+  --shadow-lift: 0 2px 6px rgb(18 24 38 / 0.06), 0 24px 48px -20px rgb(18 24 38 / 0.28);
+
+  --animate-pulse-ring: pulse-ring 2.2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+
+  @keyframes pulse-ring {
+    0% { box-shadow: 0 0 0 0 rgb(249 93 53 / 0.45); }
+    70% { box-shadow: 0 0 0 10px rgb(249 93 53 / 0); }
+    100% { box-shadow: 0 0 0 0 rgb(249 93 53 / 0); }
+  }
+}
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    text-rendering: optimizeLegibility;
+  }
+  /* En celular todo un poco más grande (textos, botones y espacios usan rem) */
+  @media (max-width: 639px) {
+    html {
+      font-size: 17px;
+    }
+  }
+  body {
+    @apply bg-sand-100 text-ink-900 font-sans antialiased;
+  }
+  h1, h2, h3, h4 {
+    @apply font-display tracking-tight;
+  }
+  ::selection {
+    @apply bg-brand-200 text-ink-900;
+  }
+  input, textarea, select, button {
+    font: inherit;
+  }
+  /* Evita el zoom automático de iOS al enfocar inputs */
+  @media (max-width: 640px) {
+    input, textarea, select { font-size: 16px; }
+  }
+}
+
+@utility card {
+  @apply rounded-3xl bg-white shadow-soft ring-1 ring-ink-900/5;
+}
+
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
+}
+
+@utility field {
+  @apply w-full rounded-2xl border border-ink-100 bg-sand-50 px-4 py-3 text-[15px] text-ink-900 outline-none transition
+    placeholder:text-ink-300 focus:border-brand-400 focus:bg-white focus:ring-4 focus:ring-brand-100
+    disabled:opacity-60;
+}
+
+@utility safe-bottom {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+/* ---------------- Leaflet ---------------- */
+.leaflet-container {
+  font-family: var(--font-sans);
+  background: #e8eef0;
+}
+.leaflet-popup-content-wrapper {
+  border-radius: 18px;
+  box-shadow: var(--shadow-lift);
+  padding: 2px;
+}
+.leaflet-popup-content {
+  margin: 12px 14px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.leaflet-control-zoom a {
+  border-radius: 12px !important;
+  margin-bottom: 4px;
+}
+.leaflet-bar {
+  border: none !important;
+  box-shadow: var(--shadow-soft) !important;
+}
+.bt-pin {
+  background: transparent;
+  border: none;
+}
+.bt-pin > div {
+  width: 38px;
+  height: 38px;
+  border-radius: 50% 50% 50% 4px;
+  transform: rotate(-45deg);
+  display: grid;
+  place-items: center;
+  border: 3px solid white;
+  box-shadow: 0 6px 16px -6px rgb(18 24 38 / 0.5);
+  transition: transform 0.2s;
+}
+.bt-pin > div > span {
+  transform: rotate(45deg);
+  display: grid;
+  place-items: center;
+  line-height: 0;
+}
+.bt-pin.is-active > div {
+  transform: rotate(-45deg) scale(1.25);
+}
+.bt-pin .bt-pin-num {
+  position: absolute;
+  top: -6px;
+  right: -8px;
+  transform: rotate(45deg);
+  background: #121826;
+  color: white;
+  font-size: 10px;
+  font-weight: 700;
+  min-width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  padding: 0 4px;
+  border: 2px solid white;
+}

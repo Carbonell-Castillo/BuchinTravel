@@ -1,0 +1,10 @@
+**/node_modules
+frontend/.next
+frontend/out
+api/config.local.php
+api/vendor
+api/storage/*
+!api/storage/.htaccess
+build
+.git
+*.log

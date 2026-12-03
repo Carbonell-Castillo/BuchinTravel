@@ -1,0 +1,11 @@
+{
+  "name": "BuchinTravel",
+  "short_name": "BuchinTravel",
+  "description": "Tu viaje en orden: vuelos, boletos, itinerario y mapa.",
+  "start_url": "/trips/",
+  "display": "standalone",
+  "background_color": "#f6f3ee",
+  "theme_color": "#f6f3ee",
+  "lang": "es",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
