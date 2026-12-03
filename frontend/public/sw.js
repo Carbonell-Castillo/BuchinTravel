@@ -5,7 +5,7 @@
  * - Sin conexión: las páginas y los datos del viaje se sirven desde la última vez que cargaron.
  *   Con conexión siempre se pide la versión nueva (los cambios en la web se ven al instante).
  */
-const VERSION = "bt-v1";
+const VERSION = "bt-v2";
 const STATIC = `${VERSION}-static`;
 const PAGES = `${VERSION}-pages`;
 const DATA = `${VERSION}-data`;
@@ -98,7 +98,10 @@ self.addEventListener("push", (event) => {
       badge: "/icons/badge-96.png",
       tag: d.tag || undefined,
       renotify: !!d.tag,
-      vibrate: [90, 50, 90],
+      vibrate: d.important ? [120, 80, 120, 80, 220] : [90, 50, 90],
+      // Avisos clave (vuelo en 3 h, tren en 1 h, hora de salir): no se ocultan solos
+      requireInteraction: !!d.important,
+      timestamp: Date.now(),
       lang: "es",
       data: { url: d.url || "/trips/" },
     })

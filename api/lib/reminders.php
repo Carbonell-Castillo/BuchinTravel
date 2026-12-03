@@ -163,6 +163,7 @@ function reminders_for_trip(int $uid, array $t, array $prefs, DateTimeZone $tz, 
             }
             if (rem_due($dep - 3 * 3600, $now)) {
                 $out[] = ["fl3:{$f['id']}", [
+                    'important' => true,
                     'title' => "Tu vuelo sale " . rem_in($dep - $now) . " · {$code}",
                     'body'  => 'Salida ' . rem_hm($f['depart_at']) . ($extra ? " · {$extra}" : '') . '. Toca para ver cómo llegar al aeropuerto.',
                     'url'   => "{$base}&tab=vuelos&flight={$f['id']}", 'tag' => "fl-{$f['id']}",
@@ -182,6 +183,7 @@ function reminders_for_trip(int $uid, array $t, array $prefs, DateTimeZone $tz, 
             $where = implode(' · ', array_filter([$tr['platform'] ? "Andén {$tr['platform']}" : '', $car ? "Coche {$car}" : '', $seat ? "Asiento {$seat}" : '']));
             if (rem_due($dep - 3600, $now)) {
                 $out[] = ["tr1:{$tr['id']}", [
+                    'important' => true,
                     'title' => trim(($tr['number'] ?: 'Tu tren') . ' sale ' . rem_in($dep - $now)),
                     'body'  => "{$tr['from_station']} → {$tr['to_station']} a las " . rem_hm($tr['depart_at']) . ($where ? " · {$where}" : ''),
                     'url'   => "{$base}&tab=trenes&train={$tr['id']}", 'tag' => "tr-{$tr['id']}",
@@ -212,6 +214,7 @@ function reminders_for_trip(int $uid, array $t, array $prefs, DateTimeZone $tz, 
             $lead = $travel > 0 ? min(180, $travel + 10) : 30;
             if (rem_due($start - $lead * 60, $now)) {
                 $out[] = ["act:{$a['id']}:" . substr((string) $a['start_time'], 0, 5), [
+                    'important' => true,
                     'title' => $travel > 0 ? "Hora de salir · {$a['title']}" : "{$a['title']} " . rem_in($start - $now),
                     'body'  => $travel > 0
                         ? 'Empieza a las ' . substr((string) $a['start_time'], 0, 5) . " y el camino toma ~{$travel} min" . ($first ? ". Primero: {$first}" : '') . '.'

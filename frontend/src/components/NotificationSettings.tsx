@@ -163,6 +163,11 @@ export function NotificationSettings() {
               />
             ))}
             <p className="px-1 text-xs text-ink-400">Aplican a todos tus dispositivos. Las horas usan la zona horaria de donde esté tu teléfono.</p>
+            {android ? (
+              <p className="rounded-2xl bg-sand-100 px-3 py-2.5 text-xs text-ink-500">
+                ¿No aparecen como ventana emergente? En Ajustes del teléfono → Apps → BuchinTravel → Notificaciones → <b>Avisos del viaje</b>, activa “Mostrar como emergente” (en la app de Android 1.0.1 o más reciente ya viene activado).
+              </p>
+            ) : null}
           </div>
         ) : null}
       </motion.section>
