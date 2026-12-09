@@ -350,7 +350,7 @@ export function AssistantView() {
 
   /** Guarda una propuesta sin formulario. Devuelve true si se guardó. */
   const saveDirect = async (p: AiProposal): Promise<boolean> => {
-    if (p.kind === "checklist") await save("checklist", { list: p.list, text: p.title });
+    if (p.kind === "checklist") await save("checklist", { list: p.list, text: p.title, day: p.list === "todo" ? p.day : null });
     else if (p.kind === "note") await save("notes", { title: p.title, content: p.notes ?? "" });
     else if (p.kind === "activity") {
       // Ubica la dirección para que la actividad aparezca en el mapa

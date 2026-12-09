@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, DoorOpen, Eye, EyeOff, LayoutTemplate, MoreHorizontal, Plus, RotateCcw, Sparkles, Trash2, X } from "lucide-react";
+import { CalendarDays, Check, DoorOpen, Eye, EyeOff, LayoutTemplate, MoreHorizontal, Plus, RotateCcw, Sparkles, Trash2, X } from "lucide-react";
 import { createElement, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
@@ -10,8 +10,8 @@ import { aiChecklist, useAiStatus, type AiChecklistResult } from "@/lib/ai";
 import { LIST_ORDER, LISTS, normalizeText, templatesFor, type ListKey } from "@/lib/checklist";
 import { sectionIcon } from "@/lib/icons";
 import { PACK_LISTS, RepackBanner, useRepack } from "../Repack";
-import { countdown, parseDateTime, tripPhase } from "@/lib/dates";
-import { nextFlight } from "@/lib/trip";
+import { countdown, fmtDate, parseDateTime, todayISO, tripPhase } from "@/lib/dates";
+import { nextFlight, tripDays } from "@/lib/trip";
 import { cn, firstName } from "@/lib/format";
 import type { ChecklistItem } from "@/lib/types";
 import { Avatar, EmptyState, SectionHeader } from "@/components/ui/Bits";
@@ -535,6 +535,7 @@ function ItemRow({ c }: { c: ChecklistItem }) {
             {c.text}
           </button>
         )}
+        {c.list === "todo" ? <DayChip c={c} /> : null}
         {data.members.length > 1 ? (
           <button disabled={!canEdit} onClick={cycle} title={who ? `${who.name}` : "Asignar a alguien"} className="shrink-0">
             {who ? (
@@ -549,6 +550,43 @@ function ItemRow({ c }: { c: ChecklistItem }) {
         ) : null}
       </div>
     </motion.li>
+  );
+}
+
+/** Día del viaje en que toca el pendiente (selector nativo: cómodo en el celular) */
+function DayChip({ c }: { c: ChecklistItem }) {
+  const { data, canEdit, save } = useTrip();
+  const toast = useToast();
+  const days = tripDays(data);
+  const idx = c.day ? days.indexOf(c.day) : -1;
+  const label = c.day ? `${idx >= 0 ? `Día ${idx + 1} · ` : ""}${fmtDate(c.day, { day: "numeric", month: "short" })}` : null;
+  if (!canEdit && !c.day) return null;
+  return (
+    <label
+      className={cn(
+        "relative inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 py-1 text-[11px] font-bold transition",
+        c.day ? "bg-violet-50 text-violet-700" : "text-ink-300 opacity-70 hover:text-violet-600 sm:opacity-0 sm:group-hover:opacity-100"
+      )}
+      title={c.day ? "Cambiar el día" : "Asignar a un día del viaje"}
+    >
+      <CalendarDays className="h-3.5 w-3.5" />
+      {label ? <span className="hidden min-[400px]:inline">{label}</span> : null}
+      {canEdit ? (
+        <select
+          value={c.day ?? ""}
+          onChange={(e) => save("checklist", { day: e.target.value || null }, c.id).catch(toast.error)}
+          className="absolute inset-0 cursor-pointer opacity-0"
+          aria-label="Día del pendiente"
+        >
+          <option value="">Sin día</option>
+          {days.map((d, i) => (
+            <option key={d} value={d}>
+              Día {i + 1} · {fmtDate(d, { weekday: "short", day: "numeric", month: "short" })}
+            </option>
+          ))}
+        </select>
+      ) : null}
+    </label>
   );
 }
 
@@ -584,7 +622,16 @@ export function ChecklistView() {
   const all = data.checklist.filter((c) => c.list === list);
   const visible = all.filter((c) => (who === "all" ? true : who === "none" ? c.assigned_to == null : c.assigned_to === who)).filter((c) => !hideDone || !c.done);
   const sections = Array.from(new Set(all.map((c) => c.section ?? ""))).sort((a, b) => (a === "" ? 1 : b === "" ? -1 : 0));
-  const grouped = sections.map((s) => [s, visible.filter((c) => (c.section ?? "") === s)] as const).filter(([, items]) => items.length);
+  // En "Pendientes": primero los que tienen día (en orden del viaje), luego el resto por sección
+  const allDays = tripDays(data);
+  const dayKeys = list === "todo" ? Array.from(new Set(all.filter((c) => c.day).map((c) => c.day!))).sort() : [];
+  const noDay = (c: ChecklistItem) => list !== "todo" || !c.day;
+  const grouped = [
+    ...dayKeys.map((d) => ["@day:" + d, visible.filter((c) => c.day === d)] as const),
+    ...sections.map((s) => [s, visible.filter((c) => noDay(c) && (c.section ?? "") === s)] as const),
+  ].filter(([, items]) => items.length);
+  const groupAll = (key: string) => (key.startsWith("@day:") ? all.filter((c) => c.day === key.slice(5)) : all.filter((c) => noDay(c) && (c.section ?? "") === key));
+  const today = todayISO();
   const st = stats(all);
 
   const phase = tripPhase(data.trip.start_date, data.trip.end_date);
@@ -844,11 +891,21 @@ export function ChecklistView() {
         ) : (
           <div className="flex flex-col divide-y divide-ink-900/5">
             {grouped.map(([sec, items]) => {
-              const s = stats(all.filter((c) => (c.section ?? "") === sec));
+              const s = stats(groupAll(sec));
+              const day = sec.startsWith("@day:") ? sec.slice(5) : null;
               return (
                 <section key={sec || "general"} className="py-2">
                   <div className="flex items-center gap-2 pb-1 pt-2">
-                    <SectionLabel name={sec} as="h3" className="flex-1 text-sm font-bold text-ink-600" />
+                    {day ? (
+                      <h3 className="flex flex-1 items-center gap-1.5 text-sm font-bold text-violet-700">
+                        <CalendarDays className="h-4 w-4" />
+                        {allDays.includes(day) ? "Día " + (allDays.indexOf(day) + 1) + " · " : ""}
+                        <span className="first-letter:uppercase">{fmtDate(day, { weekday: "short", day: "numeric", month: "short" })}</span>
+                        {day === today ? <span className="rounded-full bg-brand-500 px-2 py-0.5 text-[10px] text-white">Hoy</span> : null}
+                      </h3>
+                    ) : (
+                      <SectionLabel name={dayKeys.length && !sec ? "Cuando sea" : sec} as="h3" className="flex-1 text-sm font-bold text-ink-600" />
+                    )}
                     <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-bold", s.pct === 1 ? "bg-emerald-50 text-emerald-700" : "bg-ink-900/5 text-ink-400")}>
                       {s.pct === 1 ? "Completo" : `${s.done}/${s.total}`}
                     </span>

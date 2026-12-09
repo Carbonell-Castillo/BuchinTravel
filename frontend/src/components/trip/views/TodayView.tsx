@@ -1,7 +1,7 @@
 "use client";
 
 import { animate, motion, useMotionValue, useTransform } from "motion/react";
-import { ArrowRight, BedDouble, CalendarDays, Check, ChevronRight, CircleDashed, DoorOpen, FileText, History, ListTodo, Luggage, MapPin, Pin, Plus, Umbrella, Wallet } from "lucide-react";
+import { AlertTriangle, ArrowRight, BedDouble, CalendarDays, Check, ChevronRight, CircleDashed, DoorOpen, FileText, History, ListTodo, Luggage, MapPin, Pin, Plus, Umbrella, Wallet } from "lucide-react";
 import { NextFlightHero } from "../FlightBits";
 import { RepackBanner, useRepack } from "../Repack";
 import { useEventSheet, type TripEvent } from "../EventSheet";
@@ -28,6 +28,8 @@ import type { Activity, ChecklistItem, Flight, Train } from "@/lib/types";
 import { LIST_ORDER, LISTS, type ListKey } from "@/lib/checklist";
 import { Ring } from "./ChecklistView";
 import { PushPrompt } from "@/components/PushPrompt";
+import { DayTasks } from "../DayTasks";
+import { docAlerts } from "@/lib/traveldocs";
 
 function CountUp({ to, className }: { to: number; className?: string }) {
   const mv = useMotionValue(0);
@@ -245,7 +247,8 @@ function SetupChecklist() {
     { done: data.flights.length > 0, label: "Vuelos", tab: "vuelos" as const },
     { done: data.lodgings.length > 0, label: "Hospedaje", tab: "hospedaje" as const },
     { done: data.places.length > 0, label: "Lugares para comer y visitar", tab: "lugares" as const },
-    { done: data.documents.length > 0, label: "Boletos y documentos", tab: "boletos" as const },
+    { done: data.documents.length > 0, label: "Boletos y reservaciones", tab: "boletos" as const },
+    { done: (data.travel_docs ?? []).some((d) => d.kind === "passport" || d.kind === "insurance"), label: "Pasaportes y seguro de viaje", tab: "documentos" as const },
     { done: data.checklist.length > 0, label: "Checklist antes de salir", tab: "checklist" as const },
     { done: data.members.length > 1, label: "Invitar a tu acompañante", tab: "ajustes" as const },
   ];
@@ -500,9 +503,11 @@ export function TodayView() {
     <div className="flex flex-col gap-5">
       <Hero />
       <PushPrompt />
+      <DocsAlertCard />
       <RepackBanner onRepack={pack.repack} busy={pack.busy} />
       <NearbyCard />
       <DayStrip />
+      {tripDays(data).includes(today) || data.checklist.some((c) => c.day === today) ? <DayTasks day={today} overdue /> : null}
       <motion.div variants={listVariants} initial="hidden" animate="show" className="grid gap-5 lg:grid-cols-2">
         <SetupChecklist />
 
@@ -619,5 +624,31 @@ export function TodayView() {
       {events.element}
       <TrainForm key={`tt${trainEd.key}`} open={trainEd.open} onClose={trainEd.close} item={trainEd.item} />
     </div>
+  );
+}
+
+/** Aviso en Hoy si un documento está vencido o vence antes/durante el viaje */
+function DocsAlertCard() {
+  const { data, go } = useTrip();
+  const urgent = docAlerts(data).filter((a) => a.level !== "info");
+  if (!urgent.length) return null;
+  const danger = urgent.some((a) => a.level === "danger");
+  return (
+    <button
+      onClick={() => go("documentos")}
+      className={cn("flex w-full items-center gap-3 rounded-3xl p-4 text-left ring-1 transition", danger ? "bg-rose-50 ring-rose-200 hover:bg-rose-100/70" : "bg-amber-50 ring-amber-200 hover:bg-amber-100/70")}
+    >
+      <span className={cn("grid h-10 w-10 shrink-0 place-items-center rounded-2xl", danger ? "bg-rose-100 text-rose-600" : "bg-amber-100 text-amber-700")}>
+        <AlertTriangle className="h-5 w-5" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className={cn("block font-bold", danger ? "text-rose-900" : "text-amber-900")}>Revisa tus documentos</span>
+        <span className={cn("block text-xs", danger ? "text-rose-800/80" : "text-amber-900/80")}>
+          {urgent[0].text}
+          {urgent.length > 1 ? ` y ${urgent.length - 1} más` : ""}
+        </span>
+      </span>
+      <ChevronRight className={cn("h-5 w-5 shrink-0", danger ? "text-rose-400" : "text-amber-500")} />
+    </button>
   );
 }

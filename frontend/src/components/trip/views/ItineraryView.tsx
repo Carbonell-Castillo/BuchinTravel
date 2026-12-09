@@ -24,6 +24,7 @@ import { QuickAdd } from "../QuickAdd";
 import { ActivityForm } from "../forms";
 import { useEditor } from "../useEditor";
 import { useTrip } from "../TripContext";
+import { DayTasks } from "../DayTasks";
 
 function DayStatus({ day }: { day: string }) {
   const today = todayISO();
@@ -236,6 +237,9 @@ function DayDetail({ day, index, onAdd, onEdit, onEvent }: { day: string; index:
             <DayWeather day={day} />
           </div>
         </div>
+
+        {/* Pendientes del día (antes de la línea de tiempo: suele ser lo primero que hay que resolver) */}
+        <DayTasks day={day} />
 
         {events.length || stay ? (
           <div className="relative flex flex-col gap-3 before:absolute before:bottom-6 before:left-[calc(2.75rem+0.5rem+5px)] before:top-6 before:w-0.5 before:rounded-full before:bg-ink-900/10 sm:before:left-[calc(4rem+0.5rem+5px)]">

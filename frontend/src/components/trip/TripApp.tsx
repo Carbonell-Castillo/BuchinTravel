@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, BedDouble, CalendarDays, Globe2, History, ListChecks, type LucideIcon, Luggage, Map as MapIcon, MapPin, MoreHorizontal, Plane, Settings, Sparkles, StickyNote, Sun, Ticket, Wallet, TrainFront } from "lucide-react";
+import { ArrowLeft, BedDouble, CalendarDays, Globe2, History, IdCard, ListChecks, type LucideIcon, Luggage, Map as MapIcon, MapPin, MoreHorizontal, Plane, Settings, Sparkles, StickyNote, Sun, Ticket, Wallet, TrainFront } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -39,6 +39,7 @@ import { geocode } from "@/lib/maps";
 import { ExpensesView } from "./views/ExpensesView";
 import { ActivityView } from "./views/ActivityView";
 import { SettingsView } from "./views/SettingsView";
+import { TravelDocsView } from "./views/TravelDocsView";
 
 const TABS: { key: TabKey; label: string; icon: LucideIcon; group: number }[] = [
   { key: "hoy", label: "Hoy", icon: Sun, group: 0 },
@@ -52,6 +53,7 @@ const TABS: { key: TabKey; label: string; icon: LucideIcon; group: number }[] = 
   { key: "hospedaje", label: "Hospedaje", icon: BedDouble, group: 1 },
   { key: "lugares", label: "Lugares y comida", icon: MapPin, group: 1 },
   { key: "boletos", label: "Boletos y docs", icon: Ticket, group: 1 },
+  { key: "documentos", label: "Documentos", icon: IdCard, group: 1 },
   { key: "notas", label: "Notas", icon: StickyNote, group: 2 },
   { key: "gastos", label: "Gastos", icon: Wallet, group: 2 },
   { key: "actividad", label: "Historial", icon: History, group: 2 },
@@ -71,6 +73,7 @@ const VIEWS: Record<TabKey, React.ComponentType> = {
   mapa: MapView,
   asistente: AssistantView,
   boletos: DocumentsView,
+  documentos: TravelDocsView,
   notas: NotesView,
   gastos: ExpensesView,
   actividad: ActivityView,
@@ -83,6 +86,7 @@ const COUNT_KEYS: Partial<Record<TabKey, keyof TripBundle>> = {
   hospedaje: "lodgings",
   lugares: "places",
   boletos: "documents",
+  documentos: "travel_docs",
   ruta: "destinations",
 };
 
@@ -105,7 +109,7 @@ function TripInner() {
       const b = await api<TripBundle>(`trips.php?id=${tripId}`);
       loaded.current = true;
       // trains puede faltar si el servidor aún no tiene la versión con trenes
-      setData({ ...b, trains: b.trains ?? [], passes: b.passes ?? [] });
+      setData({ ...b, trains: b.trains ?? [], passes: b.passes ?? [], travel_docs: b.travel_docs ?? [] });
     } catch (e) {
       const a = e as ApiError;
       // Sin acceso: pantalla de error. Fallo de red con datos ya cargados: se conservan.

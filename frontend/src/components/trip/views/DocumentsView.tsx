@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
-import { BedDouble, CalendarDays, Download, Earth, ExternalLink, Inbox, type LucideIcon, MapPin, Pencil, Plane, Sparkles, Ticket, Trash2, Unlink, UploadCloud, TrainFront } from "lucide-react";
+import { BedDouble, CalendarDays, IdCard, Download, Earth, ExternalLink, Inbox, type LucideIcon, MapPin, Pencil, Plane, Sparkles, Ticket, Trash2, Unlink, UploadCloud, TrainFront } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, documentUrl } from "@/lib/api";
 import { countryName } from "@/lib/countries";
@@ -22,6 +22,7 @@ import { trainMode } from "@/lib/trains";
 import { useTrip } from "../TripContext";
 import { AI_READABLE, useAiImport } from "../AiImport";
 import { takeShared } from "@/lib/share";
+import { DOC_KINDS, docTitle } from "@/lib/traveldocs";
 
 const CAT_KEYS = Object.keys(DOC_CATEGORIES) as DocCategory[];
 
@@ -36,6 +37,12 @@ function useLinkOptions() {
       icon: Ticket,
       type: "passes" as EntityType,
       items: (data.passes ?? []).map((p) => ({ id: p.id, label: `${passLabel(data, p)}` })),
+    },
+    {
+      group: "Documentos importantes",
+      icon: IdCard,
+      type: "travel_docs" as EntityType,
+      items: (data.travel_docs ?? []).map((t) => ({ id: t.id, label: `${docTitle(t)} · ${t.member_id ? firstName(data.members.find((m) => m.id === t.member_id)?.name) : "Todos"}` })),
     },
     { group: "Hospedaje", icon: BedDouble, type: "lodgings" as EntityType, items: data.lodgings.map((l) => ({ id: l.id, label: l.name })) },
     { group: "Lugares", icon: MapPin, type: "places" as EntityType, items: data.places.map((p) => ({ id: p.id, label: p.name })) },
@@ -79,6 +86,11 @@ function linkLabel(data: ReturnType<typeof useTrip>["data"], d: TripDocument): {
     case "passes": {
       const p = (data.passes ?? []).find((x) => x.id === d.entity_id);
       return p ? { icon: Ticket, text: passLabel(data, p) } : null;
+    }
+    case "travel_docs": {
+      const t = (data.travel_docs ?? []).find((x) => x.id === d.entity_id);
+      const who = t?.member_id ? firstName(data.members.find((m) => m.id === t.member_id)?.name) : "Todos";
+      return t ? { icon: DOC_KINDS[t.kind]?.icon ?? IdCard, text: `${docTitle(t)} · ${who}` } : null;
     }
     case "lodgings":
       return { icon: BedDouble, text: data.lodgings.find((x) => x.id === d.entity_id)?.name ?? "" };

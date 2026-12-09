@@ -279,6 +279,7 @@ CREATE TABLE IF NOT EXISTS checklist_items (
   trip_id INT UNSIGNED NOT NULL,
   list VARCHAR(20) NOT NULL DEFAULT 'todo',   -- departure | packing | todo
   section VARCHAR(40) NULL,
+  day DATE NULL,
   text VARCHAR(255) NOT NULL,
   done TINYINT(1) NOT NULL DEFAULT 0,
   assigned_to INT UNSIGNED NULL,
@@ -368,4 +369,23 @@ CREATE TABLE IF NOT EXISTS password_resets (
   UNIQUE KEY uq_reset_token (token_hash),
   KEY idx_reset_user (user_id, created_at),
   CONSTRAINT fk_reset_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS travel_docs (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  trip_id INT UNSIGNED NOT NULL,
+  member_id INT UNSIGNED NULL,
+  kind VARCHAR(20) NOT NULL DEFAULT 'other',
+  title VARCHAR(120) NULL,
+  number VARCHAR(80) NULL,
+  issuer VARCHAR(120) NULL,
+  valid_from DATE NULL,
+  expires_on DATE NULL,
+  phone VARCHAR(40) NULL,
+  notes TEXT NULL,
+  created_by INT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  KEY idx_travel_docs_trip (trip_id, member_id),
+  CONSTRAINT fk_travel_docs_trip FOREIGN KEY (trip_id) REFERENCES trips(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -250,7 +250,8 @@ function reminders_for_trip(int $uid, array $t, array $prefs, DateTimeZone $tz, 
         $acts = q_all('SELECT title, start_time FROM activities WHERE trip_id = ? AND day = ? ORDER BY start_time IS NULL, start_time', [$tid, $today]);
         $legs = (int) (q_one('SELECT COUNT(*) n FROM flights WHERE trip_id = ? AND DATE(depart_at) = ?', [$tid, $today])['n'] ?? 0)
             + (int) (q_one('SELECT COUNT(*) n FROM trains WHERE trip_id = ? AND DATE(depart_at) = ?', [$tid, $today])['n'] ?? 0);
-        if (($acts || $legs) && rem_due(rem_ts("{$today} 08:00", $tz), $now)) {
+        $tasks = q_all('SELECT text FROM checklist_items WHERE trip_id = ? AND day = ? AND done = 0 ORDER BY sort_order, id', [$tid, $today]);
+        if (($acts || $legs || $tasks) && rem_due(rem_ts("{$today} 08:00", $tz), $now)) {
             $firstAct = $acts[0] ?? null;
             $bits = [];
             if ($acts) {
@@ -259,9 +260,12 @@ function reminders_for_trip(int $uid, array $t, array $prefs, DateTimeZone $tz, 
             if ($legs) {
                 $bits[] = $legs === 1 ? '1 traslado' : "{$legs} traslados";
             }
+            if ($tasks) {
+                $bits[] = count($tasks) === 1 ? '1 pendiente' : count($tasks) . ' pendientes';
+            }
             $out[] = ["day:{$tid}:{$today}", [
                 'title' => 'Buenos días · ' . $t['name'],
-                'body'  => 'Hoy: ' . implode(' y ', $bits) . ($firstAct ? '. Primero: ' . ($firstAct['start_time'] ? substr((string) $firstAct['start_time'], 0, 5) . ' ' : '') . $firstAct['title'] : '') . '.',
+                'body'  => 'Hoy: ' . implode(', ', $bits) . ($tasks ? '. Pendiente: ' . $tasks[0]['text'] : ($firstAct ? '. Primero: ' . ($firstAct['start_time'] ? substr((string) $firstAct['start_time'], 0, 5) . ' ' : '') . $firstAct['title'] : '')) . '.',
                 'url'   => "{$base}&tab=hoy", 'tag' => "day-{$tid}",
             ]];
         }

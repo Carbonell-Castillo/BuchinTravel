@@ -9,7 +9,7 @@
  */
 declare(strict_types=1);
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 function schema_version_file(): string
 {
@@ -44,6 +44,7 @@ function maybe_migrate(PDO $pdo): void
         migrate_v6($pdo);
         migrate_v7($pdo);
         migrate_v8($pdo);
+        migrate_v9($pdo);
     } catch (Throwable $e) {
         error_log('[BuchinTravel] Migración fallida: ' . $e->getMessage());
         return;
@@ -209,6 +210,34 @@ CREATE TABLE IF NOT EXISTS password_resets (
   UNIQUE KEY uq_reset_token (token_hash),
   KEY idx_reset_user (user_id, created_at),
   CONSTRAINT fk_reset_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+}
+
+/** v9: pendientes por día (checklist) y documentos importantes por persona */
+function migrate_v9(PDO $pdo): void
+{
+    if (!column_exists($pdo, 'checklist_items', 'day')) {
+        $pdo->exec('ALTER TABLE checklist_items ADD COLUMN day DATE NULL AFTER section, ADD KEY idx_checklist_day (trip_id, day)');
+    }
+    $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS travel_docs (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  trip_id INT UNSIGNED NOT NULL,
+  member_id INT UNSIGNED NULL,
+  kind VARCHAR(20) NOT NULL DEFAULT 'other',
+  title VARCHAR(120) NULL,
+  number VARCHAR(80) NULL,
+  issuer VARCHAR(120) NULL,
+  valid_from DATE NULL,
+  expires_on DATE NULL,
+  phone VARCHAR(40) NULL,
+  notes TEXT NULL,
+  created_by INT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  KEY idx_travel_docs_trip (trip_id, member_id),
+  CONSTRAINT fk_travel_docs_trip FOREIGN KEY (trip_id) REFERENCES trips(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 SQL);
 }

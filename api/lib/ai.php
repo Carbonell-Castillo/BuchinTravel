@@ -317,12 +317,26 @@ function ai_trip_context(int $tripId): string
             . ($a['done'] ? ' (hecho)' : '') . ($a['notes'] ? " · {$a['notes']}" : '');
     }
 
-    $todo = q_all('SELECT list, text FROM checklist_items WHERE trip_id = ? AND done = 0', [$tripId]);
+    $todo = q_all('SELECT list, text, day FROM checklist_items WHERE trip_id = ? AND done = 0 ORDER BY day IS NULL, day, sort_order', [$tripId]);
     if ($todo) {
-        $L[] = "\nPENDIENTES SIN HACER:";
+        $L[] = "\nPENDIENTES SIN HACER (con día = pendiente de ese día del viaje):";
         foreach ($todo as $c) {
-            $L[] = '- ' . ($c['list'] === 'packing' ? '[equipaje] ' : '') . $c['text'];
+            $L[] = '- ' . ($c['day'] ? "[{$c['day']}] " : '') . ($c['list'] === 'packing' ? '[equipaje] ' : '') . $c['text'];
         }
+    }
+
+    // Documentos importantes: tipo, de quién y vigencia (sin números, por privacidad)
+    try {
+        $docs = q_all('SELECT d.kind, d.title, d.issuer, d.expires_on, u.name FROM travel_docs d LEFT JOIN users u ON u.id = d.member_id WHERE d.trip_id = ?', [$tripId]);
+        $L[] = "\nDOCUMENTOS IMPORTANTES REGISTRADOS (pasaporte, visa, seguro…):";
+        foreach ($docs as $d) {
+            $L[] = '- ' . ($d['title'] ?: $d['kind']) . ' · ' . ($d['name'] ?: 'todos') . ($d['issuer'] ? " · {$d['issuer']}" : '') . ($d['expires_on'] ? " · vence {$d['expires_on']}" : '');
+        }
+        if (!$docs) {
+            $L[] = '(ninguno: sugiere registrar pasaportes, visas y seguro de viaje si aplica)';
+        }
+    } catch (Throwable) {
+        // tabla aún sin migrar
     }
 
     $notes = q_all('SELECT title, content, pinned FROM notes WHERE trip_id = ? ORDER BY pinned DESC, updated_at DESC LIMIT 15', [$tripId]);

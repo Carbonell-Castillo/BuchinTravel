@@ -170,8 +170,23 @@ export interface Pass extends Row {
   notes: string | null;
 }
 
+export type TravelDocKind = "passport" | "visa" | "id_card" | "insurance" | "license" | "vaccine" | "other";
+
+/** Documento importante de una persona (o de todos): pasaporte, visa, seguro… */
+export interface TravelDoc extends Row {
+  member_id: number | null;
+  kind: TravelDocKind;
+  title: string | null;
+  number: string | null;
+  issuer: string | null;
+  valid_from: string | null;
+  expires_on: string | null;
+  phone: string | null;
+  notes: string | null;
+}
+
 export type DocCategory = "flight" | "lodging" | "entry" | "transport" | "insurance" | "id" | "other";
-export type EntityType = "flights" | "trains" | "passes" | "lodgings" | "places" | "activities" | "destinations";
+export type EntityType = "flights" | "trains" | "passes" | "travel_docs" | "lodgings" | "places" | "activities" | "destinations";
 
 export interface TripDocument {
   id: number;
@@ -197,6 +212,8 @@ export interface Note extends Row {
 export interface ChecklistItem extends Row {
   list: "departure" | "packing" | "todo";
   section: string | null;
+  /** Pendiente para un día concreto del viaje (YYYY-MM-DD) */
+  day?: string | null;
   text: string;
   done: boolean;
   assigned_to: number | null;
@@ -247,6 +264,8 @@ export interface TripBundle {
   trains: Train[];
   /** Boletos por persona (puede faltar si la API aún no se actualiza) */
   passes: Pass[];
+  /** Documentos importantes (puede faltar si la API aún no se actualiza) */
+  travel_docs: TravelDoc[];
   lodgings: Lodging[];
   places: Place[];
   activities: Activity[];
@@ -264,6 +283,7 @@ export type ResourceType =
   | "flights"
   | "trains"
   | "passes"
+  | "travel_docs"
   | "lodgings"
   | "places"
   | "activities"

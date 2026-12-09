@@ -73,12 +73,15 @@ export function Attachments({
   category,
   className,
   compact,
+  emptyLabel = "Adjuntar boleto",
 }: {
   entityType: EntityType;
   entityId: number;
   category: DocCategory;
   className?: string;
   compact?: boolean;
+  /** Texto del botón cuando aún no hay archivos */
+  emptyLabel?: string;
 }) {
   const { data, canEdit } = useTrip();
   const toast = useToast();
@@ -114,7 +117,7 @@ export function Attachments({
             ) : (
               <>
                 {docs.length ? <Plus className="h-3.5 w-3.5" /> : <Paperclip className="h-3.5 w-3.5" />}
-                {compact && docs.length ? "" : docs.length ? "Otro" : "Adjuntar boleto"}
+                {compact && docs.length ? "" : docs.length ? "Otro" : emptyLabel}
               </>
             )}
           </button>

@@ -15,6 +15,7 @@ export type TabKey =
   | "mapa"
   | "asistente"
   | "boletos"
+  | "documentos"
   | "notas"
   | "gastos"
   | "actividad"

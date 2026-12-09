@@ -234,6 +234,8 @@ return [
         'fields' => [
             'list'        => ['type' => 'enum', 'values' => CHECKLIST_LISTS, 'default' => 'todo'],
             'section'     => ['type' => 'string', 'max' => 40],
+            // Pendiente para un día concreto del viaje ("el día 3: comprar la tarjeta de transporte")
+            'day'         => ['type' => 'date'],
             'text'        => ['type' => 'string', 'max' => 255, 'required' => true, 'label' => 'texto'],
             'done'        => ['type' => 'bool'],
             'assigned_to' => ['type' => 'member'],
@@ -241,6 +243,32 @@ return [
         ],
         'toggles'  => ['done' => ['marcó como listo', 'desmarcó']],
         'describe' => static fn (array $r): string => (string) $r['text'],
+    ],
+
+    'travel_docs' => [
+        'table'  => 'travel_docs',
+        'noun'   => 'el documento',
+        'order'  => 'member_id IS NULL, member_id, kind, id',
+        'fields' => [
+            'member_id'  => ['type' => 'member'],
+            'kind'       => ['type' => 'enum', 'values' => ['passport', 'visa', 'id_card', 'insurance', 'license', 'vaccine', 'other'], 'default' => 'other'],
+            'title'      => ['type' => 'string', 'max' => 120],
+            'number'     => ['type' => 'string', 'max' => 80],
+            'issuer'     => ['type' => 'string', 'max' => 120],
+            'valid_from' => ['type' => 'date'],
+            'expires_on' => ['type' => 'date'],
+            'phone'      => ['type' => 'string', 'max' => 40],
+            'notes'      => ['type' => 'text'],
+        ],
+        'validate' => static function (array $r): void {
+            if (!empty($r['valid_from']) && !empty($r['expires_on']) && $r['expires_on'] < $r['valid_from']) {
+                fail('El vencimiento no puede ser antes del inicio de vigencia', 422, ['field' => 'expires_on']);
+            }
+        },
+        'describe' => static fn (array $r): string => trim((string) ($r['title'] ?: [
+            'passport' => 'Pasaporte', 'visa' => 'Visa', 'id_card' => 'Identificación', 'insurance' => 'Seguro de viaje',
+            'license' => 'Licencia', 'vaccine' => 'Vacunas', 'other' => 'Documento',
+        ][$r['kind']] ?? 'Documento')),
     ],
 
     'expenses' => [
