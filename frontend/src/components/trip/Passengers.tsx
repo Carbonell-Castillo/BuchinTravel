@@ -56,6 +56,25 @@ export function passesFor(b: TripBundle, kind: PassKind, parentId: number): Pass
   return (b.passes ?? []).filter((p) => p[col(kind)] === parentId);
 }
 
+/** El boleto ya guardado de ese pasajero (por integrante o por nombre) */
+function findPass(b: TripBundle, existing: Pass[], name: string): Pass | undefined {
+  const member = matchMember(b.members, name);
+  const norm = tokens(name).sort().join(" ");
+  return existing.find((x) => (member && x.member_id === member.id) || (x.name && tokens(x.name).sort().join(" ") === norm));
+}
+
+const sameSeat = (a: string | null | undefined, b: string | null | undefined) => (a ?? "").replace(/\s+/g, "").toUpperCase() === (b ?? "").replace(/\s+/g, "").toUpperCase();
+
+/** ¿Ya están guardados todos esos boletos (cada pasajero con su asiento)? Sirve para no ofrecer "Guardar boletos" otra vez */
+export function passengersSaved(b: TripBundle, kind: PassKind, parentId: number, list: AiPassenger[] | undefined): boolean {
+  if (!list?.length) return false;
+  const existing = passesFor(b, kind, parentId);
+  return list.every((p) => {
+    const prev = findPass(b, existing, p.name);
+    return !!prev && (!p.seat || sameSeat(prev.seat, p.seat)) && (kind !== "train" || !p.car || sameSeat(prev.car, p.car));
+  });
+}
+
 const passName = (b: TripBundle, p: Pass) => p.name || b.members.find((m) => m.id === p.member_id)?.name || "Pasajero";
 
 /**
@@ -71,10 +90,11 @@ export function usePassengerSaver() {
     const uses = new Map<number, number>();
     list.forEach((p) => p.document_id && uses.set(p.document_id, (uses.get(p.document_id) ?? 0) + 1));
     const linked: number[] = [];
+    let failed: unknown = null;
+    let fails = 0;
     for (const p of list) {
       const member = matchMember(data.members, p.name);
-      const norm = tokens(p.name).sort().join(" ");
-      const prev = existing.find((x) => (member && x.member_id === member.id) || (x.name && tokens(x.name).sort().join(" ") === norm));
+      const prev = findPass(data, existing, p.name);
       const fields = { seat: p.seat || null, car: kind === "train" ? p.car || null : null, seat_class: p.seat_class || null, ticket_number: p.ticket_number || null };
       try {
         let id: number;
@@ -93,11 +113,15 @@ export function usePassengerSaver() {
           await api(`files.php?id=${p.document_id}`, { method: "PUT", body: { entity_type: "passes", entity_id: id } });
           linked.push(p.document_id);
         }
-      } catch {
-        /* un pasajero que falla no detiene a los demás */
+      } catch (e) {
+        // un pasajero que falla no detiene a los demás
+        failed = e;
+        fails++;
       }
     }
     await refresh();
+    // Si no se pudo guardar ninguno, se avisa (antes fallaba en silencio y parecía que el botón no hacía nada)
+    if (fails === list.length) throw failed;
     return linked;
   };
 }

@@ -19,7 +19,7 @@ import { IconTile } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
 import { ActivityForm, ExpenseForm, FlightForm, LodgingForm, TrainForm } from "./forms";
-import { matchMember, usePassengerSaver } from "./Passengers";
+import { matchMember, passengersSaved, usePassengerSaver } from "./Passengers";
 import { firstName, money } from "@/lib/format";
 import { useEditor } from "./useEditor";
 import { useTrip } from "./TripContext";
@@ -210,6 +210,16 @@ export function BookingResults({ result, showFiles }: { result: BookingSet; show
     await refresh();
   };
 
+  /**
+   * ¿Lo de este archivo ya está guardado en ese vuelo/tren? Se calcula con los datos del viaje (no solo con
+   * lo que se tocó en esta pantalla), así al volver al chat o recargar no reaparece "Guardar boletos".
+   */
+  const alreadySaved = (kind: "flight" | "train", type: EntityType, id: number, doc: number | null | undefined, passengers?: AiPassenger[]) => {
+    if (passengers?.length) return passengersSaved(data, kind, id, passengers);
+    const d = doc ? data.documents.find((x) => x.id === doc) : undefined;
+    return !!d && d.entity_type === type && d.entity_id === id;
+  };
+
   /** Vuelo/tren que ya existe: guarda los boletos por persona y vincula el archivo */
   const attachTo = async (key: string, kind: "flight" | "train", id: number, doc: number | null | undefined, passengers?: AiPassenger[]) => {
     try {
@@ -237,7 +247,7 @@ export function BookingResults({ result, showFiles }: { result: BookingSet; show
               color="#0ea5e9"
               title={`${f.from_code || "?"} → ${f.to_code || "?"} ${f.flight_number ? `· ${f.flight_number}` : ""}`}
               subtitle={[f.airline, f.depart_at ? fmtDateTime(f.depart_at.replace("T", " ")) : "", paxLabel(data.members, f.passengers) || (f.seats ? `Asientos ${f.seats}` : ""), docName(f.document_id)].filter(Boolean).join(" · ")}
-              done={done.has(key)}
+              done={done.has(key) || (!!ex && alreadySaved("flight", "flights", ex.id, f.document_id, f.passengers))}
               existing={!!ex}
               onAttach={ex ? () => attachTo(key, "flight", ex.id, f.document_id, f.passengers) : undefined}
               price={f.price}
@@ -263,7 +273,7 @@ export function BookingResults({ result, showFiles }: { result: BookingSet; show
               color={TRAIN_MODES[t.mode]?.color ?? "#059669"}
               title={`${t.from_station || "?"} → ${t.to_station || "?"}${t.number ? ` · ${t.number}` : ""}`}
               subtitle={[t.operator, t.depart_at ? fmtDateTime(t.depart_at.replace("T", " ")) : "", paxLabel(data.members, t.passengers) || (t.seats ? `Asientos ${t.seats}` : ""), docName(t.document_id)].filter(Boolean).join(" · ")}
-              done={done.has(key)}
+              done={done.has(key) || (!!ex && alreadySaved("train", "trains", ex.id, t.document_id, t.passengers))}
               existing={!!ex}
               onAttach={ex ? () => attachTo(key, "train", ex.id, t.document_id, t.passengers) : undefined}
               price={t.price}
