@@ -7,6 +7,7 @@ import { addDays, diffDays, eachDay, fmtDate, fmtDayLong, fmtWeekday, todayISO, 
 import { EXPENSE_CATEGORIES } from "@/lib/theme";
 import { cn, firstName, money } from "@/lib/format";
 import { convert, useRates } from "@/lib/rates";
+import { settle, splitLabel } from "@/lib/expenses";
 import type { Expense, ExpenseCategory } from "@/lib/types";
 import { Avatar, EmptyState, IconTile, SectionHeader } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/Button";
@@ -287,22 +288,19 @@ export function ExpensesView() {
     })
       .filter((x) => x.total > 0)
       .sort((a, b) => b.total - a.total);
-    // Balance de gastos compartidos (partes iguales)
-    const n = data.members.length;
-    const paid = new Map<number, number>(data.members.map((m) => [m.id, 0]));
-    let sharedTotal = 0;
-    for (const e of rows) {
-      if (!e.shared || n < 2) continue;
-      sharedTotal += e.value;
-      if (e.paid_by != null) paid.set(e.paid_by, (paid.get(e.paid_by) ?? 0) + e.value);
-    }
-    const share = n ? sharedTotal / n : 0;
-    const net = data.members.map((m) => ({ m, net: (paid.get(m.id) ?? 0) - share }));
-    const debtor = net.filter((x) => x.net < -0.005).sort((a, b) => a.net - b.net)[0];
-    const creditor = net.filter((x) => x.net > 0.005).sort((a, b) => b.net - a.net)[0];
+    // Balance de gastos compartidos: cada gasto se divide según su reparto (iguales, entre algunos o por montos)
+    const bal = data.members.length > 1 ? settle(rows, data.members) : { net: new Map(), owed: new Map<number, number>(), sharedTotal: 0, transfers: [] };
+    const sharedTotal = bal.sharedTotal;
+    const share = 0;
+    const who = (id: number) => data.members.find((m) => m.id === id)!;
+    const t0 = bal.transfers[0];
+    const debtor = t0 ? { m: who(t0.from), net: -t0.amount } : undefined;
+    const creditor = t0 ? { m: who(t0.to), net: t0.amount } : undefined;
+    const transfers = bal.transfers;
+    const owed = bal.owed;
     const perPerson = data.members.map((m) => ({ m, total: rows.filter((e) => e.paid_by === m.id).reduce((s, e) => s + e.value, 0) }));
     const todayTotal = rows.filter((e) => e.spent_on === today).reduce((s, e) => s + e.value, 0);
-    return { total, byCat, debtor, creditor, perPerson, share, sharedTotal, todayTotal };
+    return { total, byCat, debtor, creditor, perPerson, share, sharedTotal, todayTotal, transfers, owed };
   }, [rows, data.members, today]);
 
   // Días del viaje (o con gastos) para la gráfica
@@ -453,6 +451,16 @@ export function ExpensesView() {
                       <b className="text-ink-800">{stats.debtor.m.id === me.id ? "Tú le debes" : `${firstName(stats.debtor.m.name)} le debe`}</b> a{" "}
                       <b className="text-ink-800">{stats.creditor.m.id === me.id ? "ti" : firstName(stats.creditor.m.name)}</b>
                     </p>
+                    {/* Con 3 o más personas puede haber más de una transferencia */}
+                    {stats.transfers.length > 1 ? (
+                      <ul className="mt-2 flex flex-col gap-1 text-center text-xs text-ink-500">
+                        {stats.transfers.slice(1).map((t) => (
+                          <li key={`${t.from}-${t.to}`}>
+                            {firstName(data.members.find((m) => m.id === t.from)?.name)} → {firstName(data.members.find((m) => m.id === t.to)?.name)}: <b className="text-ink-800">{money(t.amount, viewCur)}</b>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
                   </div>
                 ) : (
                   <p className="my-auto py-6 text-center text-sm font-semibold text-emerald-600">¡Están a mano!</p>
@@ -474,7 +482,8 @@ export function ExpensesView() {
                   ))}
                   {stats.sharedTotal ? (
                     <p className="flex items-center gap-1.5 pt-1 text-xs text-ink-400">
-                      <Users className="h-3.5 w-3.5" /> Compartido: {money(stats.sharedTotal, viewCur)} · a cada quien {money(stats.share, viewCur)}
+                      <Users className="h-3.5 w-3.5 shrink-0" /> Compartido: {money(stats.sharedTotal, viewCur)} ·{" "}
+                      {data.members.map((m) => `${m.id === me.id ? "a ti" : `a ${firstName(m.name)}`} ${money(stats.owed.get(m.id) ?? 0, viewCur)}`).join(" · ")}
                     </p>
                   ) : null}
                 </div>
@@ -567,7 +576,7 @@ export function ExpensesView() {
                               <span className="truncate">
                                 {c.label}
                                 {payer && data.members.length > 1 ? ` · ${payer.id === me.id ? "pagaste tú" : `pagó ${firstName(payer.name)}`}` : ""}
-                                {data.members.length > 1 ? (e.shared ? " · compartido" : " · personal") : ""}
+                                {data.members.length > 1 ? (e.shared ? ` · ${splitLabel(e, data.members, (n) => money(n, e.currency, true)) ?? "a partes iguales"}` : " · personal") : ""}
                               </span>
                             </span>
                           </span>

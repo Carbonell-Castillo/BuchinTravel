@@ -79,3 +79,21 @@ export function docAlerts(b: TripBundle): DocAlert[] {
 
 /** Días hasta que vence (para ordenar) */
 export const daysLeft = (d: TravelDoc) => (d.expires_on ? diffDays(todayISO(), d.expires_on) : Infinity);
+
+const normNum = (s: string | null | undefined) => (s ?? "").replace(/[\s-]/g, "").toUpperCase();
+
+/**
+ * Registro que conviene completar en lugar de duplicar: mismo tipo y misma persona, y
+ * con el mismo número, o (en documentos personales) uno que aún no tiene número.
+ */
+export function existingDoc(docs: TravelDoc[], kind: TravelDocKind, memberId: number | null | undefined, number: string | null | undefined): TravelDoc | undefined {
+  const n = normNum(number);
+  return docs.find(
+    (d) => d.kind === kind && (d.member_id ?? null) === (memberId ?? null) && ((n !== "" && normNum(d.number) === n) || (DOC_KINDS[kind]?.perPerson && normNum(d.number) === ""))
+  );
+}
+
+/** Solo los campos con valor: para completar un registro sin borrar lo que ya tenía */
+export function filledFields<T extends Record<string, unknown>>(v: T): Partial<T> {
+  return Object.fromEntries(Object.entries(v).filter(([, x]) => x != null && x !== "")) as Partial<T>;
+}

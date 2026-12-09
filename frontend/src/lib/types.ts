@@ -230,6 +230,8 @@ export interface Expense extends Row {
   spent_on: string | null;
   paid_by: number | null;
   shared: boolean;
+  /** Cómo se divide (JSON, ver lib/expenses.ts); null = partes iguales entre todos */
+  split?: string | null;
   notes: string | null;
 }
 

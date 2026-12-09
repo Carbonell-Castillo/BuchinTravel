@@ -436,7 +436,7 @@ Cómo responder:
 
 Propuestas:
 - Cuando recomiendes cosas concretas que el usuario podría guardar (un restaurante o atracción, una actividad para un día, un pendiente, una nota útil), además de mencionarlas en "reply" agrégalas en "proposals" para que pueda guardarlas con un toque. Máximo 8 por respuesta.
-- kind "place": lugar para guardar. "activity": algo para un día concreto del itinerario (day en YYYY-MM-DD dentro de las fechas del viaje; start_time y end_time HH:MM si aplica). "checklist": pendiente o cosa para la maleta (list "todo" o "packing"); si es algo que hay que hacer un día concreto del viaje (comprar la tarjeta de transporte al llegar, recoger entradas, hacer check-in en línea), pon ese day. "note": información útil para guardar (title + notes). "attach": guardar archivos adjuntos en algo que YA existe (target = "tipo#id" con el #id de los datos). "expense": un gasto pagado (title = concepto, amount = número sin símbolo, currency = código ISO, expense_category, day = fecha de pago si se conoce).
+- kind "place": lugar para guardar. "activity": algo para un día concreto del itinerario (day en YYYY-MM-DD dentro de las fechas del viaje; start_time y end_time HH:MM si aplica). "checklist": pendiente o cosa para la maleta (list "todo" o "packing"); si es algo que hay que hacer un día concreto del viaje (comprar la tarjeta de transporte al llegar, recoger entradas, hacer check-in en línea), pon ese day. "note": información útil para guardar (title + notes). "attach": guardar archivos adjuntos en algo que YA existe (target = "tipo#id" con el #id de los datos). "expense": un gasto pagado (title = concepto, amount = número sin símbolo, currency = código ISO, expense_category, day = fecha de pago si se conoce). "document": un documento importante de una persona (pasaporte, visa/ETA, identificación, seguro de viaje, licencia, vacunas): doc_kind, doc_number, passenger = nombre del titular (vacío si es de todos, p. ej. un seguro familiar), address = país emisor o aseguradora, day = fecha de vencimiento, notes = teléfono de asistencia y lo útil, files = archivos del documento.
 - Usa cadena vacía, 0 o lista vacía en los campos que no apliquen. En destination_city pon la ciudad del destino registrado al que pertenece, si aplica.
 - route (en "activity", o en "attach" a una actividad existente): si el usuario pide cómo llegar, o la actividad está lejos o requiere transbordos, arma los pasos para llegar desde el hospedaje de ese día (o desde donde indique el usuario): un paso por tramo (caminar, metro, tren, bus, taxi…), con línea/dirección, estación de bajada/salida y minutos aproximados. Máximo 8 pasos. Si no aplica, lista vacía.
 - Si la pregunta no amerita propuestas, deja "proposals" vacío.
@@ -444,6 +444,7 @@ Propuestas:
 Archivos adjuntos (cuando el mensaje trae "Archivo N"):
 - El usuario quiere que guardes lo que contienen. Lee fechas, horas, lugar, nombres y asientos con cuidado.
 - Si el archivo muestra un precio o total pagado (entradas, boletos, reservas, recibos, tickets de compra), agrega ADEMÁS una propuesta "expense" con ese monto y moneda tal como aparecen (nunca los estimes), con files del archivo. Un recibo o ticket suelto (restaurante, tienda, taxi, súper) es solo "expense". No dupliques un gasto que ya esté en GASTOS de los datos.
+- Pasaportes, visas, identificaciones, pólizas de seguro, licencias o certificados (en archivo o escritos en el mensaje, p. ej. "mi pasaporte es G123 y vence en 2031") → "document" con los datos tal como aparecen. Revisa DOCUMENTOS IMPORTANTES de los datos: si esa persona ya tiene ese documento sin número o con el mismo número, la app lo completa sola al guardar (no pidas borrar nada); si ya está igual de completo, no lo propongas.
 - Entradas o reservas a museos, eventos, tours, restaurantes, parques, conciertos → "activity" con el día y la hora del boleto (o los que diga el usuario), address, notes con lo útil (número de boleto, puerta, personas) y en files los números de archivo que le pertenecen. Si la actividad ya está en el itinerario (#id), usa "attach" con target "activities#id"; si el boleto trae otra hora, pon en start_time/end_time la del boleto, y si pidió cómo llegar (o lo describes en reply), pon los pasos en route: la app actualiza la actividad con eso.
 - Vuelos, trenes/buses/ferris u hospedajes NUEVOS (que no están en los datos) → pon el número de esos archivos en booking_files; la app los leerá con detalle y los mostrará para guardar. Menciónalos en reply.
 - Boleto o pase de UNA persona para un vuelo o tren que YA está registrado (mismo número y fecha) → "attach" con target "flights#id" o "trains#id", passenger (nombre de la persona), seat y car si aparecen.
@@ -459,7 +460,7 @@ TXT,
 
     $sc = ai_booking_schemas();
     $proposalSchema = ai_obj([
-        'kind'             => ['type' => 'string', 'enum' => ['place', 'activity', 'checklist', 'note', 'attach', 'expense']],
+        'kind'             => ['type' => 'string', 'enum' => ['place', 'activity', 'checklist', 'note', 'attach', 'expense', 'document']],
         'title'            => ['type' => 'string', 'description' => 'Nombre del lugar, actividad, pendiente o título de la nota (en attach: qué se guarda)'],
         'category'         => ['type' => 'string', 'enum' => AI_CATEGORIES],
         'day'              => ['type' => 'string', 'description' => 'YYYY-MM-DD o vacío'],
@@ -478,6 +479,8 @@ TXT,
         'amount'           => ['type' => 'string', 'description' => 'Solo expense: total como número sin símbolo; vacío en lo demás'],
         'currency'         => ['type' => 'string', 'description' => 'Solo expense: código ISO de 3 letras'],
         'expense_category' => ['type' => 'string', 'enum' => ['food', 'lodging', 'transport', 'flights', 'activities', 'shopping', 'other']],
+        'doc_kind'         => ['type' => 'string', 'description' => 'Solo document: passport, visa, id_card, insurance, license, vaccine u other'],
+        'doc_number'       => ['type' => 'string', 'description' => 'Solo document: número del pasaporte, visa, póliza…'],
     ]);
     $withFiles = (bool) $docs;
     $props = [
@@ -512,7 +515,7 @@ TXT,
         if (!is_array($p) || trim((string) ($p['title'] ?? '')) === '') {
             continue;
         }
-        $kind = in_array($p['kind'] ?? '', ['place', 'activity', 'checklist', 'note', 'attach', 'expense'], true) ? $p['kind'] : 'note';
+        $kind = in_array($p['kind'] ?? '', ['place', 'activity', 'checklist', 'note', 'attach', 'expense', 'document'], true) ? $p['kind'] : 'note';
         $amount = str_replace([',', ' '], '', trim((string) ($p['amount'] ?? '')));
         $currency = strtoupper(trim((string) ($p['currency'] ?? '')));
         if ($kind === 'expense' && (!is_numeric($amount) || (float) $amount <= 0 || !preg_match('/^[A-Z]{3}$/', $currency))) {
@@ -559,6 +562,8 @@ TXT,
             'route'          => $kind === 'activity' || $targetType === 'activities' ? ai_clean_steps($p['route'] ?? []) : [],
             'amount'         => $kind === 'expense' ? round((float) $amount, 2) : null,
             'currency'       => $kind === 'expense' ? $currency : null,
+            'doc_kind'       => $kind === 'document' ? (in_array($p['doc_kind'] ?? '', ['passport', 'visa', 'id_card', 'insurance', 'license', 'vaccine', 'other'], true) ? $p['doc_kind'] : 'other') : null,
+            'doc_number'     => $kind === 'document' ? (mb_substr(trim((string) ($p['doc_number'] ?? '')), 0, 80) ?: null) : null,
             'expense_category' => in_array($p['expense_category'] ?? '', ['food', 'lodging', 'transport', 'flights', 'activities', 'shopping', 'other'], true) ? $p['expense_category'] : 'other',
         ];
     }
@@ -662,6 +667,86 @@ if ($action === 'extract') {
     }
     [$docs, $blocks] = ai_doc_blocks($tripId, $ids);
     json_out(ai_extract_docs($key, $docs, $blocks));
+}
+
+/* ------------- Documentos importantes (pasaporte, visa, seguro…) ------------- */
+if ($action === 'doc_extract') {
+    $tripId = body_int($b, 'trip_id');
+    require_trip_role($tripId, $user, 'editor');
+    $key = ai_require_key($uid, $tripId)['key'];
+    $ids = is_array($b['document_ids'] ?? null) ? $b['document_ids'] : [];
+    if (!$ids) {
+        fail('Elige al menos un archivo', 422);
+    }
+    [$docs, $blocks] = ai_doc_blocks($tripId, $ids);
+    $docIds = array_map(static fn ($d) => (int) $d['id'], $docs);
+    $members = q_all('SELECT u.id, u.name FROM trip_members m JOIN users u ON u.id = m.user_id WHERE m.trip_id = ?', [$tripId]);
+    $msg = ai_create($key, [
+        'maxTokens' => 4000,
+        'messages' => [[
+            'role' => 'user',
+            'content' => [
+                ...$blocks,
+                ['type' => 'text', 'text' => 'Estos archivos son documentos de viaje (pasaporte, visa o ETA, identificación, póliza de seguro de viaje, licencia de conducir, certificado de vacunas u otro). '
+                    . 'Extrae cada documento: tipo, nombre del titular tal como aparece, número (de pasaporte, visa, póliza…), quién lo emite (país o aseguradora), vigencia y, en seguros, el teléfono de asistencia. '
+                    . 'Las personas del viaje son: ' . implode(', ', array_column($members, 'name')) . '. Si el seguro cubre a varias personas, pon holder vacío. '
+                    . 'Fechas en YYYY-MM-DD. Deja vacío lo que no aparezca; no inventes datos.'],
+            ],
+        ]],
+        'outputConfig' => [
+            'effort' => 'low',
+            'format' => ['type' => 'json_schema', 'schema' => ai_obj([
+                'docs' => ['type' => 'array', 'items' => ai_obj([
+                    'kind' => ['type' => 'string', 'enum' => ['passport', 'visa', 'id_card', 'insurance', 'license', 'vaccine', 'other']],
+                    'holder' => ['type' => 'string', 'description' => 'Nombre del titular o vacío'],
+                    'title' => ['type' => 'string', 'description' => 'Nombre corto si no es pasaporte: "Visa Schengen", "Seguro AXA Viaje Total"; vacío si no hace falta'],
+                    'number' => ['type' => 'string'],
+                    'issuer' => ['type' => 'string', 'description' => 'País emisor o aseguradora'],
+                    'valid_from' => ['type' => 'string'],
+                    'expires_on' => ['type' => 'string'],
+                    'phone' => ['type' => 'string', 'description' => 'Teléfono de asistencia/emergencias o vacío'],
+                    'notes' => ['type' => 'string', 'description' => 'Breve: qué cubre el seguro, tipo de visa, entradas permitidas…'],
+                    'file' => ['type' => 'integer', 'description' => 'Número del archivo de donde sale (1 si solo hay uno)'],
+                ])],
+            ])],
+        ],
+    ]);
+    $out = ai_json($msg);
+    $clean = static fn ($v, int $max = 120) => mb_substr(trim(is_string($v) ? $v : ''), 0, $max);
+    // Titular → integrante del viaje (por nombre o apellido)
+    $match = static function (string $holder) use ($members): ?int {
+        $tok = static fn (string $s) => array_filter(preg_split('/[^a-z]+/', strtolower(iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $s) ?: $s)) ?: [], static fn ($t) => strlen($t) >= 3 && !in_array($t, ['mrs', 'miss', 'mstr'], true));
+        $h = $tok($holder);
+        $best = null;
+        $score = 0;
+        foreach ($members as $m) {
+            $n = count(array_intersect($tok((string) $m['name']), $h));
+            if ($n > $score) {
+                $best = (int) $m['id'];
+                $score = $n;
+            }
+        }
+        return $best;
+    };
+    $docsOut = [];
+    foreach (array_slice((array) ($out['docs'] ?? []), 0, 12) as $d) {
+        $kind = in_array($d['kind'] ?? '', ['passport', 'visa', 'id_card', 'insurance', 'license', 'vaccine', 'other'], true) ? $d['kind'] : 'other';
+        $holder = $clean($d['holder'] ?? '', 120);
+        $docsOut[] = [
+            'kind' => $kind,
+            'holder' => $holder,
+            'member_id' => $holder !== '' ? $match($holder) : null,
+            'title' => $clean($d['title'] ?? ''),
+            'number' => $clean($d['number'] ?? '', 80),
+            'issuer' => $clean($d['issuer'] ?? ''),
+            'valid_from' => valid_date($clean($d['valid_from'] ?? '')),
+            'expires_on' => valid_date($clean($d['expires_on'] ?? '')),
+            'phone' => $clean($d['phone'] ?? '', 40),
+            'notes' => $clean($d['notes'] ?? '', 500),
+            'document_id' => $docIds[max(0, min(count($docIds) - 1, ((int) ($d['file'] ?? 1)) - 1))],
+        ];
+    }
+    json_out(['docs' => $docsOut, 'document_ids' => $docIds]);
 }
 
 /* ------------------ Información y consejos de un lugar ------------------ */

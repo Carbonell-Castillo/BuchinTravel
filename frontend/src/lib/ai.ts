@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { todayISO } from "./dates";
-import type { Category, ExpenseCategory, TrainMode } from "./types";
+import type { Category, ExpenseCategory, TrainMode, TravelDocKind } from "./types";
 import type { RouteStep } from "./route";
 
 export interface AiStatus {
@@ -14,7 +14,7 @@ export interface AiStatus {
 }
 
 export interface AiProposal {
-  kind: "place" | "activity" | "checklist" | "note" | "attach" | "expense";
+  kind: "place" | "activity" | "checklist" | "note" | "attach" | "expense" | "document";
   title: string;
   category: Category;
   day: string | null;
@@ -38,6 +38,9 @@ export interface AiProposal {
   amount?: number | null;
   currency?: string | null;
   expense_category?: ExpenseCategory;
+  /** Documento importante (kind "document"): tipo y número; titular en passenger, emisor en address, vencimiento en day */
+  doc_kind?: TravelDocKind | null;
+  doc_number?: string | null;
 }
 
 export interface AiChatAttachment {
@@ -207,4 +210,23 @@ export interface AiChecklistResult {
 
 export function aiChecklist(tripId: number, list: "departure" | "packing" | "todo") {
   return api<AiChecklistResult>("ai.php?action=checklist", { method: "POST", body: { trip_id: tripId, list, today: todayISO() } });
+}
+
+/** Documento importante que Claude leyó (pasaporte, visa, seguro…) */
+export interface AiTravelDoc {
+  kind: TravelDocKind;
+  holder: string;
+  member_id: number | null;
+  title: string;
+  number: string;
+  issuer: string;
+  valid_from: string | null;
+  expires_on: string | null;
+  phone: string;
+  notes: string;
+  document_id: number;
+}
+
+export function aiDocExtract(tripId: number, documentIds: number[]) {
+  return api<{ docs: AiTravelDoc[]; document_ids: number[] }>("ai.php?action=doc_extract", { method: "POST", body: { trip_id: tripId, document_ids: documentIds } });
 }

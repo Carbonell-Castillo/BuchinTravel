@@ -325,12 +325,15 @@ function ai_trip_context(int $tripId): string
         }
     }
 
-    // Documentos importantes: tipo, de quién y vigencia (sin números, por privacidad)
+    // Documentos importantes: tipo, de quién y vigencia (del número solo los últimos 4, por privacidad)
     try {
-        $docs = q_all('SELECT d.kind, d.title, d.issuer, d.expires_on, u.name FROM travel_docs d LEFT JOIN users u ON u.id = d.member_id WHERE d.trip_id = ?', [$tripId]);
+        $docs = q_all('SELECT d.kind, d.title, d.number, d.issuer, d.expires_on, u.name FROM travel_docs d LEFT JOIN users u ON u.id = d.member_id WHERE d.trip_id = ?', [$tripId]);
         $L[] = "\nDOCUMENTOS IMPORTANTES REGISTRADOS (pasaporte, visa, seguro…):";
         foreach ($docs as $d) {
-            $L[] = '- ' . ($d['title'] ?: $d['kind']) . ' · ' . ($d['name'] ?: 'todos') . ($d['issuer'] ? " · {$d['issuer']}" : '') . ($d['expires_on'] ? " · vence {$d['expires_on']}" : '');
+            $num = trim((string) $d['number']);
+            $L[] = '- ' . ($d['title'] ?: $d['kind']) . ' · ' . ($d['name'] ?: 'todos')
+                . ($num !== '' ? ' · número terminado en ' . substr($num, -4) : ' · sin número')
+                . ($d['issuer'] ? " · {$d['issuer']}" : '') . ($d['expires_on'] ? " · vence {$d['expires_on']}" : '');
         }
         if (!$docs) {
             $L[] = '(ninguno: sugiere registrar pasaportes, visas y seguro de viaje si aplica)';

@@ -6,17 +6,22 @@
  * sus archivos. Avisa si algo vence antes o durante el viaje, o si falta.
  */
 import { motion } from "motion/react";
-import { AlertTriangle, Copy, Eye, EyeOff, Info, Lock, Paperclip, Pencil, Phone, Plus, ShieldCheck, Users } from "lucide-react";
+import { AlertTriangle, Copy, Eye, EyeOff, Info, Lock, Paperclip, Pencil, Phone, Plus, ShieldCheck, Sparkles, Users } from "lucide-react";
 import { createElement, useRef, useState } from "react";
 import { fmtDate } from "@/lib/dates";
+import { api } from "@/lib/api";
+import { aiDocExtract, useAiStatus, type AiTravelDoc } from "@/lib/ai";
 import { cn, firstName } from "@/lib/format";
-import { DOC_KINDS, docAlerts, docStatus, docTitle, maskNumber, STATUS_STYLE } from "@/lib/traveldocs";
+import { DOC_KINDS, docAlerts, docStatus, docTitle, existingDoc, filledFields, maskNumber, STATUS_STYLE } from "@/lib/traveldocs";
 import type { TravelDoc, TravelDocKind } from "@/lib/types";
 import { Avatar, EmptyState, IconTile, itemVariants, listVariants, SectionHeader } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/Button";
 import { DateField } from "@/components/ui/DatePicker";
 import { ChipSelect, Field, Input, Textarea } from "@/components/ui/Field";
 import { useToast } from "@/components/ui/Toast";
+import { Sheet } from "@/components/ui/Sheet";
+import { Spinner } from "@/components/ui/Spinner";
+import { AI_READABLE } from "../AiImport";
 import { ACCEPT, Attachments, DocIcon, useUploader } from "../Attachments";
 import { FormSheet, fieldErr } from "../FormSheet";
 import { MemberChips } from "../pickers";
@@ -27,8 +32,23 @@ const KIND_KEYS = Object.keys(DOC_KINDS) as TravelDocKind[];
 
 /* ------------------------------ Formulario ------------------------------ */
 
-export function TravelDocForm({ open, onClose, item }: { open: boolean; onClose: () => void; item: Partial<TravelDoc> | null }) {
-  const { data } = useTrip();
+export function TravelDocForm({
+  open,
+  onClose,
+  item,
+  documentIds,
+  onSaved,
+}: {
+  open: boolean;
+  onClose: () => void;
+  item: Partial<TravelDoc> | null;
+  /** Archivos ya subidos (p. ej. leídos por la IA) que se vinculan al guardar */
+  documentIds?: number[];
+  onSaved?: (row: unknown) => void;
+}) {
+  const { data, refresh } = useTrip();
+  const [linkIds, setLinkIds] = useState<number[]>(() => (documentIds ?? []).filter((id) => !data.documents.find((d) => d.id === id)?.entity_type));
+  const pending = linkIds.map((id) => data.documents.find((d) => d.id === id)).filter((d): d is NonNullable<typeof d> => !!d);
   const { upload } = useUploader();
   const [f, setF] = useState({
     kind: (item?.kind ?? "passport") as TravelDocKind,
@@ -59,6 +79,13 @@ export function TravelDocForm({ open, onClose, item }: { open: boolean; onClose:
       build={() => ({ ...f, member_id: f.member_id || null })}
       onSaved={async (row) => {
         const saved = row as TravelDoc;
+        if (pending.length && saved?.id) {
+          for (const d of pending) {
+            await api(`files.php?id=${d.id}`, { method: "PUT", body: { entity_type: "travel_docs", entity_id: saved.id, category: k.category } }).catch(() => {});
+          }
+          await refresh();
+        }
+        await onSaved?.(row);
         if (files.length && saved?.id) {
           await upload(files, { category: k.category, entity_type: "travel_docs", entity_id: saved.id, label: files.length === 1 ? `${docTitle(saved)}${who ? ` · ${firstName(who)}` : ""}` : undefined });
         }
@@ -99,6 +126,16 @@ export function TravelDocForm({ open, onClose, item }: { open: boolean; onClose:
               <Attachments entityType="travel_docs" entityId={item.id} category={k.category} emptyLabel="Adjuntar copia" />
             ) : (
               <div className="flex flex-col gap-2">
+                {pending.map((d) => (
+                  <div key={d.id} className="flex items-center gap-3 rounded-2xl bg-sky-50 px-3 py-2.5 text-sm ring-1 ring-sky-100">
+                    <DocIcon mime={d.mime} className="h-4 w-4 shrink-0 text-sky-600" />
+                    <span className="min-w-0 flex-1 truncate font-semibold text-sky-800">{d.label}</span>
+                    <span className="hidden shrink-0 text-[11px] font-bold text-sky-600 sm:inline">Se adjunta al guardar</span>
+                    <button type="button" onClick={() => setLinkIds((p) => p.filter((x) => x !== d.id))} className="text-xs font-semibold text-rose-600">
+                      Quitar
+                    </button>
+                  </div>
+                ))}
                 {files.map((file, i) => (
                   <div key={i} className="flex items-center gap-3 rounded-2xl bg-sand-100 px-3 py-2.5 text-sm">
                     <DocIcon mime={file.type} className="h-4 w-4 shrink-0 text-ink-400" />
@@ -198,11 +235,140 @@ function DocCard({ d, onEdit }: { d: TravelDoc; onEdit?: () => void }) {
   );
 }
 
+/* ------------------------------ Llenar con IA ------------------------------ */
+
+/** Sube fotos o PDFs de pasaportes, visas o pólizas y Claude llena cada documento */
+function useAiDocs(onReview: (item: Partial<TravelDoc>, docIds: number[], key: string) => void) {
+  const { data } = useTrip();
+  const toast = useToast();
+  const { status } = useAiStatus(data.trip.id);
+  const { upload, progress } = useUploader();
+  const input = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [results, setResults] = useState<AiTravelDoc[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<Set<string>>(new Set());
+
+  const run = async (files: File[]) => {
+    if (!files.length) return;
+    setOpen(true);
+    setResults(null);
+    setError(null);
+    setDone(new Set());
+    setBusy(files.length > 1 ? `Subiendo ${files.length} archivos…` : "Subiendo tu archivo…");
+    try {
+      const docs = await upload(files, { category: "id" });
+      const readable = docs.filter((d) => AI_READABLE.includes(d.mime));
+      if (!readable.length) throw new Error(docs.length ? "Se guardaron, pero Claude solo lee PDF y fotos JPG, PNG o WEBP." : "No se pudo subir ningún archivo.");
+      setBusy("Claude está leyendo tus documentos…");
+      const r = await aiDocExtract(data.trip.id, readable.map((d) => d.id));
+      setResults(r.docs);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const element = (
+    <>
+      <input
+        ref={input}
+        type="file"
+        accept={ACCEPT}
+        multiple
+        hidden
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          e.target.value = "";
+          void run(files);
+        }}
+      />
+      <Sheet open={open} onClose={() => setOpen(false)} title="Llenar con IA" subtitle="Claude lee tus pasaportes, visas y pólizas. Revisa cada dato antes de guardar." size="md">
+        {busy ? (
+          <div className="flex flex-col items-center gap-3 py-10 text-center">
+            <Spinner className="h-8 w-8 text-brand-500" />
+            <p className="font-bold text-ink-800">{progress != null && busy.startsWith("Subiendo") ? `Subiendo… ${progress}%` : busy}</p>
+          </div>
+        ) : error ? (
+          <p className="rounded-2xl bg-rose-50 px-4 py-4 text-sm font-medium text-rose-700">{error}</p>
+        ) : results && !results.length ? (
+          <p className="rounded-2xl bg-sand-100 px-4 py-5 text-center text-sm text-ink-500">No encontré documentos de viaje en estos archivos. Quedaron guardados en Boletos.</p>
+        ) : results ? (
+          <div className="flex flex-col gap-2.5 pb-2">
+            {results.map((r, i) => {
+              const k = DOC_KINDS[r.kind] ?? DOC_KINDS.other;
+              const key = `r${i}`;
+              const who = r.member_id ? data.members.find((m) => m.id === r.member_id)?.name : null;
+              const prev = existingDoc(data.travel_docs ?? [], r.kind, r.member_id, r.number);
+              const dup = !!prev && !!prev.number;
+              return (
+                <div key={key} className="flex flex-wrap items-center gap-3 rounded-2xl bg-sand-50 p-3 ring-1 ring-ink-900/5">
+                  <IconTile icon={k.icon} color={k.color} />
+                  <div className="min-w-[10rem] flex-1">
+                    <p className="font-bold text-ink-800">
+                      {r.title || k.label} · {who ? firstName(who) : r.holder ? r.holder : "Todos"}
+                    </p>
+                    <p className="text-xs text-ink-400">{[r.number ? maskNumber(r.number) : "", r.issuer, r.expires_on ? `vence ${fmtDate(r.expires_on, { day: "numeric", month: "short", year: "numeric" })}` : ""].filter(Boolean).join(" · ")}</p>
+                    {prev && !done.has(key) ? <p className="text-[11px] font-bold text-amber-700">{dup ? "Ya está registrado · se actualiza" : "Completa el que ya tienes"}</p> : null}
+                  </div>
+                  {done.has(key) ? (
+                    <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">
+                      <ShieldCheck className="h-3.5 w-3.5" /> Agregado
+                    </span>
+                  ) : (
+                    <Button
+                      size="sm"
+                      className="ml-auto"
+                      onClick={() =>
+                        onReview(
+                          { kind: r.kind, member_id: r.member_id, title: r.title || null, number: r.number || null, issuer: r.issuer || null, valid_from: r.valid_from, expires_on: r.expires_on, phone: r.phone || null, notes: r.notes || null },
+                          [r.document_id],
+                          key
+                        )
+                      }
+                    >
+                      Revisar y agregar
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+      </Sheet>
+    </>
+  );
+
+  return {
+    available: status?.available ?? false,
+    pick: () => (status && !status.available ? toast.info("Vincula tu API key de Claude en Mi cuenta para leer documentos.") : input.current?.click()),
+    markDone: (key: string) => setDone((s) => new Set(s).add(key)),
+    element,
+  };
+}
+
 /* --------------------------------- Vista --------------------------------- */
 
 export function TravelDocsView() {
   const { data, canEdit, me } = useTrip();
   const ed = useEditor<TravelDoc>();
+  const [aiDocIds, setAiDocIds] = useState<number[]>([]);
+  const aiKey = useRef<string | null>(null);
+  const aiDocs = useAiDocs((item, ids, key) => {
+    aiKey.current = key;
+    setAiDocIds(ids);
+    // Si ya hay uno igual (o uno sin número de esa persona), se abre ese ya completado
+    const prev = item.kind ? existingDoc(data.travel_docs ?? [], item.kind, item.member_id, item.number) : undefined;
+    if (prev) ed.openEdit({ ...prev, ...filledFields(item) });
+    else ed.openNew(item);
+  });
+  const openNew = (item?: Partial<TravelDoc>) => {
+    aiKey.current = null;
+    setAiDocIds([]);
+    ed.openNew(item);
+  };
   const docs = data.travel_docs ?? [];
   const alerts = docAlerts(data);
   const groups = [
@@ -217,9 +383,14 @@ export function TravelDocsView() {
         subtitle="Pasaportes, visas, seguro de viaje y más, de cada persona"
         action={
           canEdit ? (
-            <Button onClick={() => ed.openNew()}>
-              <Plus className="h-4.5 w-4.5" /> Documento
-            </Button>
+            <>
+              <Button variant="secondary" onClick={aiDocs.pick}>
+                <Sparkles className="h-4 w-4 text-brand-500" /> Llenar con IA
+              </Button>
+              <Button onClick={() => openNew()}>
+                <Plus className="h-4.5 w-4.5" /> Documento
+              </Button>
+            </>
           ) : null
         }
       />
@@ -238,7 +409,7 @@ export function TravelDocsView() {
               </span>
               <p className={cn("min-w-0 flex-1 text-sm font-semibold", a.level === "danger" ? "text-rose-800" : a.level === "warn" ? "text-amber-900" : "text-ink-700")}>{a.text}</p>
               {canEdit && a.add ? (
-                <button onClick={() => ed.openNew({ kind: a.add!.kind, member_id: a.add!.member_id })} className="shrink-0 rounded-full bg-ink-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-ink-800">
+                <button onClick={() => openNew({ kind: a.add!.kind, member_id: a.add!.member_id })} className="shrink-0 rounded-full bg-ink-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-ink-800">
                   Agregar
                 </button>
               ) : canEdit && a.doc ? (
@@ -259,10 +430,10 @@ export function TravelDocsView() {
           action={
             canEdit ? (
               <div className="flex flex-wrap justify-center gap-2">
-                <Button onClick={() => ed.openNew({ kind: "passport", member_id: me.id })}>
+                <Button onClick={() => openNew({ kind: "passport", member_id: me.id })}>
                   {createElement(DOC_KINDS.passport.icon, { className: "h-4.5 w-4.5" })} Mi pasaporte
                 </Button>
-                <Button variant="secondary" onClick={() => ed.openNew({ kind: "insurance", member_id: null })}>
+                <Button variant="secondary" onClick={() => openNew({ kind: "insurance", member_id: null })}>
                   {createElement(DOC_KINDS.insurance.icon, { className: "h-4.5 w-4.5" })} Seguro de viaje
                 </Button>
               </div>
@@ -286,7 +457,7 @@ export function TravelDocsView() {
                   ))}
                   {canEdit && g.member ? (
                     <button
-                      onClick={() => ed.openNew({ kind: g.list.some((d) => d.kind === "passport") ? "visa" : "passport", member_id: g.member!.id })}
+                      onClick={() => openNew({ kind: g.list.some((d) => d.kind === "passport") ? "visa" : "passport", member_id: g.member!.id })}
                       className="flex min-h-24 items-center justify-center gap-1.5 rounded-3xl border-2 border-dashed border-ink-200 text-sm font-bold text-ink-400 transition hover:border-brand-300 hover:text-brand-600"
                     >
                       <Plus className="h-4 w-4" /> Documento de {firstName(g.member.name)}
@@ -301,7 +472,17 @@ export function TravelDocsView() {
         </div>
       )}
 
-      <TravelDocForm key={ed.key} open={ed.open} onClose={ed.close} item={ed.item} />
+      <TravelDocForm
+        key={ed.key}
+        open={ed.open}
+        onClose={ed.close}
+        item={ed.item}
+        documentIds={aiDocIds}
+        onSaved={() => {
+          if (aiKey.current) aiDocs.markDone(aiKey.current);
+        }}
+      />
+      {aiDocs.element}
     </div>
   );
 }

@@ -9,7 +9,7 @@
  */
 declare(strict_types=1);
 
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 function schema_version_file(): string
 {
@@ -45,6 +45,7 @@ function maybe_migrate(PDO $pdo): void
         migrate_v7($pdo);
         migrate_v8($pdo);
         migrate_v9($pdo);
+        migrate_v10($pdo);
     } catch (Throwable $e) {
         error_log('[BuchinTravel] Migración fallida: ' . $e->getMessage());
         return;
@@ -240,4 +241,12 @@ CREATE TABLE IF NOT EXISTS travel_docs (
   CONSTRAINT fk_travel_docs_trip FOREIGN KEY (trip_id) REFERENCES trips(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 SQL);
+}
+
+/** v10: dividir un gasto entre ciertas personas o con montos por persona */
+function migrate_v10(PDO $pdo): void
+{
+    if (!column_exists($pdo, 'expenses', 'split')) {
+        $pdo->exec('ALTER TABLE expenses ADD COLUMN split TEXT NULL AFTER shared');
+    }
 }

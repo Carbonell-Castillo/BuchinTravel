@@ -175,8 +175,9 @@ function DayDetail({ day, index, onAdd, onEdit, onEvent }: { day: string; index:
   const events = dayEvents(data, day);
   const acts = events.filter((e): e is Extract<DayEvent, { kind: "activity" }> => e.kind === "activity").map((e) => e.activity);
   const doneCount = acts.filter((a) => a.done).length;
-  // Noche en un hospedaje sin check-in ese día: "Esta noche duermes en…" al final del día
-  const stay: TripEvent | null = lodging && !events.some((e) => e.kind === "check-in" && e.lodging.id === lodging.id) ? { kind: "stay", time: null, lodging, day } : null;
+  // "Esta noche · Cómo volver al hospedaje" al final del día. También el día del check-in:
+  // es común dejar las maletas, salir y regresar en la noche.
+  const stay: TripEvent | null = lodging ? { kind: "stay", time: null, lodging, day } : null;
 
   // Numeración de pines: solo actividades con ubicación
   const numbered = new Map<number, number>();

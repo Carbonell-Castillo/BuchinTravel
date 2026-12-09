@@ -18,7 +18,8 @@ import { convert, useRates } from "@/lib/rates";
 import { useToast } from "@/components/ui/Toast";
 import { TRAIN_MODES } from "@/lib/trains";
 import { StationField, type StationValue } from "./StationField";
-import { Flag, IconTile } from "@/components/ui/Bits";
+import { Avatar, Flag, IconTile } from "@/components/ui/Bits";
+import { parseSplit, type SplitMode } from "@/lib/expenses";
 import { DateField, DateRangeField, DateTimeField, TimeField } from "@/components/ui/DatePicker";
 import { ChipSelect, Field, Input, Switch, Textarea } from "@/components/ui/Field";
 import { ACCEPT, Attachments, DocIcon, openDocument, useUploader } from "./Attachments";
@@ -1072,6 +1073,14 @@ export function ExpenseForm({ open, onClose, item, onSaved }: FormProps<Expense>
   });
   const [catTouched, setCatTouched] = useState(!!item?.id);
   const [otherCurrency, setOtherCurrency] = useState(false);
+  // Reparto: entre quiénes y cómo (partes iguales o montos por persona)
+  const allIds = data.members.map((m) => m.id);
+  const initialSplit = parseSplit({ split: item?.split ?? null, shared: true }, data.members);
+  const [splitMode, setSplitMode] = useState<SplitMode>(initialSplit?.mode ?? "equal");
+  const [splitMembers, setSplitMembers] = useState<number[]>(initialSplit?.members ?? allIds);
+  const [splitAmounts, setSplitAmounts] = useState<Record<number, string>>(() =>
+    Object.fromEntries(Object.entries(initialSplit?.amounts ?? {}).map(([k, v]) => [Number(k), String(v)]))
+  );
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((p) => ({ ...p, [k]: v }));
   const amount = Number(f.amount) || 0;
   const rates = useRates(base, f.currency !== base);
@@ -1083,7 +1092,6 @@ export function ExpenseForm({ open, onClose, item, onSaved }: FormProps<Expense>
       const guess = !catTouched ? guessExpenseCategory(v) : null;
       return { ...p, title: v, category: guess ?? p.category };
     });
-  const perPerson = amount / Math.max(1, data.members.length);
   return (
     <FormSheet
       onSaved={onSaved}
@@ -1093,7 +1101,18 @@ export function ExpenseForm({ open, onClose, item, onSaved }: FormProps<Expense>
       id={item?.id}
       title={item?.id ? "Editar gasto" : "Registrar gasto"}
       what={`el gasto ${f.title}`}
-      build={() => ({ ...f, amount: num(f.amount), paid_by: f.paid_by || null })}
+      build={() => ({
+        ...f,
+        amount: num(f.amount),
+        paid_by: f.paid_by || null,
+        split: !f.shared
+          ? null
+          : splitMode === "amounts"
+            ? JSON.stringify({ mode: "amounts", amounts: Object.fromEntries(splitMembers.map((id) => [id, Number(splitAmounts[id]) || 0])) })
+            : splitMembers.length === allIds.length
+              ? null
+              : JSON.stringify({ mode: "equal", members: splitMembers }),
+      })}
     >
       {(err) => (
         <>
@@ -1175,12 +1194,22 @@ export function ExpenseForm({ open, onClose, item, onSaved }: FormProps<Expense>
                 checked={f.shared}
                 onChange={(v) => set("shared", v)}
                 label="Gasto compartido"
-                description={
-                  f.shared && amount
-                    ? `A cada quien le toca ${money(perPerson, f.currency)}${inBase != null ? ` (≈ ${money(inBase / data.members.length, base)})` : ""}`
-                    : "Se divide en partes iguales para calcular quién le debe a quién."
-                }
+                description={f.shared ? "Elige entre quiénes y cómo se divide." : "Solo lo paga quien lo pagó: no entra en las cuentas."}
               />
+              {f.shared ? (
+                <SplitEditor
+                  amount={amount}
+                  currency={f.currency}
+                  base={base}
+                  inBase={inBase}
+                  mode={splitMode}
+                  onMode={setSplitMode}
+                  members={splitMembers}
+                  onMembers={setSplitMembers}
+                  amounts={splitAmounts}
+                  onAmounts={setSplitAmounts}
+                />
+              ) : null}
             </>
           ) : null}
           <Textarea label="Notas" value={f.notes} onChange={(e) => set("notes", e.target.value)} rows={2} placeholder="Propina incluida, pagado en efectivo…" />
@@ -1190,3 +1219,143 @@ export function ExpenseForm({ open, onClose, item, onSaved }: FormProps<Expense>
   );
 }
 
+
+/* ------------------------------ Reparto de un gasto ------------------------------ */
+
+function SplitEditor({
+  amount,
+  currency,
+  base,
+  inBase,
+  mode,
+  onMode,
+  members,
+  onMembers,
+  amounts,
+  onAmounts,
+}: {
+  amount: number;
+  currency: string;
+  base: string;
+  inBase: number | null;
+  mode: SplitMode;
+  onMode: (m: SplitMode) => void;
+  members: number[];
+  onMembers: (ids: number[]) => void;
+  amounts: Record<number, string>;
+  onAmounts: (a: Record<number, string>) => void;
+}) {
+  const { data, me } = useTrip();
+  const people = data.members;
+  const name = (id: number) => (id === me.id ? "Yo" : (people.find((m) => m.id === id)?.name.split(" ")[0] ?? "?"));
+  const sum = members.reduce((s, id) => s + (Number(amounts[id]) || 0), 0);
+  const diff = Math.round((amount - sum) * 100) / 100;
+  const each = members.length ? amount / members.length : 0;
+  const ratio = amount && inBase != null ? inBase / amount : null;
+
+  const toggle = (id: number) => {
+    const next = members.includes(id) ? members.filter((x) => x !== id) : [...members, id];
+    if (next.length) onMembers(people.map((m) => m.id).filter((x) => next.includes(x)));
+  };
+  // Reparte el total en partes iguales (el último absorbe los centavos)
+  const evenly = () => {
+    const n = members.length || 1;
+    const part = Math.floor((amount / n) * 100) / 100;
+    onAmounts(Object.fromEntries(members.map((id, i) => [id, String(i === n - 1 ? Math.round((amount - part * (n - 1)) * 100) / 100 : part)])));
+  };
+
+  return (
+    <div className="flex flex-col gap-3 rounded-3xl bg-sand-50 p-4 ring-1 ring-ink-100">
+      <div>
+        <p className="mb-2 text-sm font-semibold text-ink-700">¿Entre quiénes?</p>
+        <div className="flex flex-wrap gap-2">
+          {people.map((m) => {
+            const on = members.includes(m.id);
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => toggle(m.id)}
+                className={cn("flex items-center gap-2 rounded-full py-1 pl-1 pr-3.5 text-sm font-semibold transition", on ? "bg-ink-900 text-white shadow-soft" : "bg-white text-ink-400 ring-1 ring-ink-100 hover:text-ink-700")}
+                aria-pressed={on}
+              >
+                <Avatar name={m.name} color={m.color} size="xs" className={cn("ring-0", on ? "" : "opacity-40 grayscale")} />
+                {name(m.id)}
+                {on ? <CircleCheck className="h-4 w-4 text-emerald-300" /> : null}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-1 rounded-2xl bg-white p-1 ring-1 ring-ink-100">
+        {(
+          [
+            ["equal", "Partes iguales"],
+            ["amounts", "Montos"],
+          ] as const
+        ).map(([k, l]) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => {
+              onMode(k);
+              if (k === "amounts" && !members.some((id) => amounts[id])) evenly();
+            }}
+            className={cn("rounded-xl py-2 text-sm font-bold transition", mode === k ? "bg-ink-900 text-white" : "text-ink-500 hover:text-ink-800")}
+          >
+            {l}
+          </button>
+        ))}
+      </div>
+
+      {mode === "equal" ? (
+        <p className="px-1 text-sm text-ink-600">
+          {members.length === 1 ? (
+            <>
+              Todo le toca a <b>{name(members[0])}</b>
+              {amount ? ` (${money(amount, currency)})` : ""}.
+            </>
+          ) : (
+            <>
+              A cada quien le toca <b>{money(each, currency)}</b>
+              {ratio != null ? <span className="text-ink-400"> (≈ {money(each * ratio, base)})</span> : null}.
+            </>
+          )}
+        </p>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {members.map((id) => {
+            const m = people.find((x) => x.id === id)!;
+            return (
+              <label key={id} className="field flex items-center gap-2.5 py-2">
+                <Avatar name={m.name} color={m.color} size="xs" className="ring-0" />
+                <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink-700">{name(id)}</span>
+                <span className="text-sm font-bold text-ink-300">{currencySymbol(currency)}</span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="0.01"
+                  value={amounts[id] ?? ""}
+                  onChange={(e) => onAmounts({ ...amounts, [id]: e.target.value })}
+                  placeholder="0"
+                  className="w-24 bg-transparent text-right font-bold text-ink-900 outline-none"
+                  aria-label={`Parte de ${name(id)}`}
+                />
+              </label>
+            );
+          })}
+          <div className="flex items-center justify-between gap-2 px-1 text-xs">
+            <span className={cn("font-bold", Math.abs(diff) < 0.01 ? "text-emerald-600" : "text-amber-700")}>
+              {Math.abs(diff) < 0.01 ? "✓ Suma el total" : diff > 0 ? `Faltan ${money(diff, currency)}` : `Sobran ${money(-diff, currency)}`}
+            </span>
+            <button type="button" onClick={evenly} className="font-semibold text-brand-600 hover:underline">
+              Repartir igual
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

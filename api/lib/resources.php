@@ -285,8 +285,41 @@ return [
             'spent_on' => ['type' => 'date'],
             'paid_by'  => ['type' => 'member'],
             'shared'   => ['type' => 'bool', 'default' => 1],
+            // Cómo se divide (JSON): {"mode":"equal","members":[ids]} o {"mode":"amounts","amounts":{"id":monto}}.
+            // Vacío y compartido = partes iguales entre todos los integrantes.
+            'split'    => ['type' => 'text'],
             'notes'    => ['type' => 'text'],
         ],
+        'validate' => static function (array $r): void {
+            if (empty($r['split'])) {
+                return;
+            }
+            $s = json_decode((string) $r['split'], true);
+            $bad = static fn (string $m) => fail($m, 422, ['field' => 'split']);
+            if (!is_array($s) || !in_array($s['mode'] ?? '', ['equal', 'amounts'], true)) {
+                $bad('La forma de dividir el gasto no es válida');
+            }
+            $members = array_map('intval', array_column(q_all('SELECT user_id FROM trip_members WHERE trip_id = ?', [(int) ($r['trip_id'] ?? 0)]), 'user_id'));
+            if ($s['mode'] === 'equal') {
+                $ids = array_map('intval', (array) ($s['members'] ?? []));
+                if (!$ids || array_diff($ids, $members)) {
+                    $bad('Elige al menos a una persona del viaje para dividir el gasto');
+                }
+            } else {
+                $amounts = (array) ($s['amounts'] ?? []);
+                if (!$amounts || array_diff(array_map('intval', array_keys($amounts)), $members)) {
+                    $bad('Los montos deben ser de personas del viaje');
+                }
+                foreach ($amounts as $v) {
+                    if (!is_numeric($v) || $v < 0) {
+                        $bad('Los montos por persona no son válidos');
+                    }
+                }
+                if (abs(array_sum(array_map('floatval', $amounts)) - (float) ($r['amount'] ?? 0)) > 0.011) {
+                    $bad('Los montos por persona deben sumar el total del gasto');
+                }
+            }
+        },
         'describe' => static fn (array $r): string =>
             $r['title'] . ' · ' . number_format((float) $r['amount'], 2) . ' ' . $r['currency'],
     ],

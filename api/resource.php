@@ -42,7 +42,7 @@ switch ($method) {
         require_trip_role($tripId, $user, 'editor');
         $data = validate_fields($def['fields'], $b, $tripId, false);
         if (isset($def['validate'])) {
-            $def['validate']($data);
+            $def['validate']($data + ['trip_id' => $tripId]);
         }
         // Si no se indica quién pagó, se asume quien registra el gasto
         if ($type === 'expenses' && empty($data['paid_by'])) {

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUp, CalendarDays, Check, CheckCheck, ClipboardPaste, Compass, FileText, KeyRound, ListChecks, type LucideIcon, MapPin, MessageCircle, Paperclip, Pencil, Receipt, RotateCcw, Search, Sparkles, StickyNote, Ticket, UtensilsCrossed, X } from "lucide-react";
+import { ArrowUp, CalendarDays, Check, CheckCheck, ClipboardPaste, Compass, FileText, KeyRound, ListChecks, type LucideIcon, MapPin, MessageCircle, Paperclip, Pencil, Receipt, RotateCcw, Search, Sparkles, StickyNote, Ticket, UtensilsCrossed, X, IdCard } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { AI_MODEL_LABEL, aiChat, useAiStatus, type AiChatMessage, type AiProposal } from "@/lib/ai";
@@ -15,7 +15,10 @@ import { CATEGORIES, EXPENSE_CATEGORIES } from "@/lib/theme";
 import { destinationOn, lodgingOn } from "@/lib/trip";
 import { cn, firstName, money } from "@/lib/format";
 import { convert, useRates } from "@/lib/rates";
-import type { Activity, DocCategory, EntityType, Expense, Place, TripDocument } from "@/lib/types";
+import type { Activity, DocCategory, EntityType, Expense, Place, TravelDoc, TripDocument } from "@/lib/types";
+import { DOC_KINDS, existingDoc, filledFields, maskNumber } from "@/lib/traveldocs";
+import { matchMember } from "../Passengers";
+import { TravelDocForm } from "./TravelDocsView";
 import { Avatar, IconTile } from "@/components/ui/Bits";
 import { Button, buttonClass } from "@/components/ui/Button";
 import { Markdown } from "@/components/ui/Markdown";
@@ -36,14 +39,15 @@ const KIND: Record<AiProposal["kind"], { icon: LucideIcon; label: string }> = {
   note: { icon: StickyNote, label: "Nota" },
   attach: { icon: Ticket, label: "Boleto" },
   expense: { icon: Receipt, label: "Gasto" },
+  document: { icon: IdCard, label: "Documento" },
 };
 
 const MAX_FILES = 8;
 const TARGET_LABEL: Record<string, string> = { activities: "actividad", flights: "vuelo", trains: "tren", lodgings: "hospedaje", places: "lugar" };
-const DOC_CAT: Record<string, DocCategory> = { activities: "entry", places: "entry", flights: "flight", trains: "transport", passes: "transport", lodgings: "lodging" };
+const DOC_CAT: Record<string, DocCategory> = { activities: "entry", places: "entry", flights: "flight", trains: "transport", passes: "transport", lodgings: "lodging", travel_docs: "id" };
 
 /** Se guarda con un toque (sin abrir formulario) */
-const direct = (p: AiProposal) => p.kind === "checklist" || p.kind === "note" || p.kind === "attach" || p.kind === "expense" || (p.kind === "activity" && !!p.day);
+const direct = (p: AiProposal) => p.kind === "checklist" || p.kind === "note" || p.kind === "attach" || p.kind === "expense" || p.kind === "document" || (p.kind === "activity" && !!p.day);
 
 interface Staged {
   id: string;
@@ -102,6 +106,18 @@ function Proposal({ p, added, busy, onAdd, onReview }: { p: AiProposal; added: b
   const inBase = isExpense && p.currency !== base ? convert(p.amount!, p.currency!, base, rates) : null;
   const ecat = EXPENSE_CATEGORIES[p.expense_category ?? "other"] ?? EXPENSE_CATEGORIES.other;
   const dupExpense = isExpense && data.expenses.some((e) => e.currency === p.currency && Math.abs(e.amount - p.amount!) < 0.01);
+  // Documento: tipo, titular, número oculto y vencimiento
+  const dk = p.kind === "document" ? (DOC_KINDS[p.doc_kind ?? "other"] ?? DOC_KINDS.other) : null;
+  const holder = p.kind === "document" && p.passenger ? matchMember(data.members, p.passenger) : undefined;
+  if (dk) {
+    return (
+      <ProposalShell p={p} added={added} busy={busy} onAdd={onAdd} onReview={onReview} canEdit={canEdit} icon={<IconTile icon={dk.icon} color={dk.color} />}>
+        <p className="text-[11px] font-semibold text-ink-400">
+          {[dk.label, holder ? firstName(holder.name) : p.passenger || "Todos", p.doc_number ? maskNumber(p.doc_number) : "", p.address, p.day ? `vence ${fmtDate(p.day, { day: "numeric", month: "short", year: "numeric" })}` : ""].filter(Boolean).join(" · ")}
+        </p>
+      </ProposalShell>
+    );
+  }
   const meta = [
     p.kind === "expense" ? ecat.label : p.kind === "checklist" ? (p.list === "packing" ? "Equipaje" : "Pendiente") : p.kind === "note" ? "Nota" : p.kind === "attach" ? `A ${TARGET_LABEL[p.target_type ?? ""] ?? "registro"}${target ? `: ${target}` : ""}` : cat.label,
     p.day ? fmtDate(p.day, { weekday: "short", day: "numeric", month: "short" }) : p.kind === "activity" ? "Sin día" : "",
@@ -158,11 +174,11 @@ function Proposal({ p, added, busy, onAdd, onReview }: { p: AiProposal; added: b
       </div>
       {canEdit ? (
         added ? (
-          <span className="flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-700">
+          <span className="ml-auto flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-700">
             <Check className="h-3.5 w-3.5" /> Listo
           </span>
         ) : (
-          <span className="flex shrink-0 items-center gap-1">
+          <span className="ml-auto flex shrink-0 items-center gap-1">
             {onReview && direct(p) ? (
               <button onClick={onReview} disabled={busy} className="grid h-8 w-8 place-items-center rounded-full text-ink-400 transition hover:bg-sand-100 hover:text-ink-800" aria-label="Revisar antes de guardar" title="Revisar antes de guardar">
                 <Pencil className="h-3.5 w-3.5" />
@@ -174,6 +190,63 @@ function Proposal({ p, added, busy, onAdd, onReview }: { p: AiProposal; added: b
               className="rounded-full bg-ink-900 px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-ink-800 disabled:opacity-60"
             >
               {busy ? "…" : direct(p) ? "Guardar" : "Revisar"}
+            </button>
+          </span>
+        )
+      ) : null}
+    </motion.div>
+  );
+}
+
+/** Marco de una propuesta (ícono, título, contenido y botones Guardar / Revisar) */
+function ProposalShell({
+  p,
+  added,
+  busy,
+  onAdd,
+  onReview,
+  canEdit,
+  icon,
+  children,
+}: {
+  p: AiProposal;
+  added: boolean;
+  busy: boolean;
+  onAdd: () => void;
+  onReview?: () => void;
+  canEdit: boolean;
+  icon: React.ReactNode;
+  children?: React.ReactNode;
+}) {
+  const files = p.document_ids?.length ?? 0;
+  return (
+    <motion.div layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="flex flex-wrap items-start gap-3 rounded-2xl bg-white p-3 ring-1 ring-ink-900/5">
+      {icon}
+      {/* En pantallas angostas (portada del Fold) los botones bajan para no apretar el título */}
+      <div className="min-w-[10.5rem] flex-1">
+        <p className="text-sm font-bold leading-snug text-ink-800">{p.title}</p>
+        {children}
+        {p.notes ? <p className="mt-0.5 line-clamp-2 text-xs text-ink-500">{p.notes}</p> : null}
+        {files ? (
+          <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-700">
+            <Paperclip className="h-3 w-3" /> {files === 1 ? "1 archivo" : `${files} archivos`}
+          </span>
+        ) : null}
+      </div>
+      {canEdit ? (
+        added ? (
+          <span className="flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-700">
+            <Check className="h-3.5 w-3.5" /> Listo
+          </span>
+        ) : (
+          <span className="flex shrink-0 items-center gap-1">
+            {onReview ? (
+              <button onClick={onReview} disabled={busy} className="grid h-8 w-8 place-items-center rounded-full text-ink-400 transition hover:bg-sand-100 hover:text-ink-800" aria-label="Revisar antes de guardar" title="Revisar antes de guardar">
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+            <button onClick={onAdd} disabled={busy} className="rounded-full bg-ink-900 px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-ink-800 disabled:opacity-60">
+              {busy ? "…" : "Guardar"}
             </button>
           </span>
         )
@@ -195,6 +268,7 @@ export function AssistantView() {
   const placeEd = useEditor<Place>();
   const actEd = useEditor<Activity>();
   const expEd = useEditor<Expense>();
+  const docEd = useEditor<TravelDoc>();
   const pendingMark = useRef<{ msg: number; idx: number; p: AiProposal } | null>(null);
   const [reviewDocs, setReviewDocs] = useState<number[]>([]);
   const { upload, progress } = useUploader();
@@ -374,7 +448,23 @@ export function AssistantView() {
   /** Guarda una propuesta sin formulario. Devuelve true si se guardó. */
   const saveDirect = async (p: AiProposal): Promise<boolean> => {
     if (p.kind === "checklist") await save("checklist", { list: p.list, text: p.title, day: p.list === "todo" ? p.day : null });
-    else if (p.kind === "expense") {
+    else if (p.kind === "document") {
+      const who = p.passenger ? matchMember(data.members, p.passenger) : undefined;
+      const k = p.doc_kind ?? "other";
+      const values = {
+        kind: k,
+        member_id: who?.id ?? null,
+        title: k === "passport" || k === "id_card" || k === "license" ? null : p.title,
+        number: p.doc_number,
+        issuer: p.address,
+        expires_on: p.day,
+        notes: p.notes,
+      };
+      // Si ya existe (p. ej. el pasaporte de Sofía sin número), se completa en lugar de duplicarlo
+      const prev = existingDoc(data.travel_docs ?? [], k, who?.id ?? null, p.doc_number);
+      const row = prev ? await save<TravelDoc>("travel_docs", filledFields(values), prev.id) : await save<TravelDoc>("travel_docs", values);
+      await linkDocs(p.document_ids, "travel_docs", row.id, `${p.title}${who ? ` · ${firstName(who.name)}` : ""}`);
+    } else if (p.kind === "expense") {
       await save("expenses", {
         title: p.title,
         amount: p.amount,
@@ -434,6 +524,13 @@ export function AssistantView() {
       placeEd.openNew({ name: p.title, category: p.category, address: p.address, notes: p.notes, destination_id: p.destination_id });
       return;
     }
+    if (p.kind === "document" && review) {
+      pendingMark.current = { msg, idx, p };
+      const who = p.passenger ? matchMember(data.members, p.passenger) : undefined;
+      setReviewDocs(p.document_ids ?? []);
+      docEd.openNew({ kind: p.doc_kind ?? "other", member_id: who?.id ?? null, title: p.title, number: p.doc_number ?? null, issuer: p.address, expires_on: p.day, notes: p.notes });
+      return;
+    }
     if (p.kind === "expense" && review) {
       pendingMark.current = { msg, idx, p };
       expEd.openNew({ title: p.title, amount: p.amount ?? undefined, currency: p.currency ?? undefined, category: p.expense_category ?? "other", spent_on: p.day ?? todayISO(), notes: p.notes });
@@ -487,7 +584,7 @@ export function AssistantView() {
     pendingMark.current = null;
     if (!pm) return;
     mark(pm.msg, pm.idx);
-    if (pm.p.kind === "expense") return; // los gastos no llevan archivos ni ruta
+    if (pm.p.kind === "expense" || pm.p.kind === "document") return; // gastos: sin archivos; documentos: el formulario vincula los suyos
     const id = (row as { id?: number })?.id;
     if (!id) return;
     const type: EntityType = pm.p.kind === "place" ? "places" : "activities";
@@ -655,7 +752,7 @@ export function AssistantView() {
                             added={!!m.added?.includes(j)}
                             busy={adding === `${i}-${j}` || adding === `${i}-all`}
                             onAdd={() => addProposal(i, j, p)}
-                            onReview={p.kind === "activity" || p.kind === "expense" ? () => addProposal(i, j, p, true) : undefined}
+                            onReview={p.kind === "activity" || p.kind === "expense" || p.kind === "document" ? () => addProposal(i, j, p, true) : undefined}
                           />
                         ))}
                       </div>
@@ -803,6 +900,7 @@ export function AssistantView() {
       <PlaceForm key={`aip${placeEd.key}`} open={placeEd.open} onClose={placeEd.close} item={placeEd.item} onSaved={onFormSaved} />
       <ActivityForm key={`aia${actEd.key}`} open={actEd.open} onClose={actEd.close} item={actEd.item} onSaved={onFormSaved} documentIds={reviewDocs} />
       <ExpenseForm key={`aie${expEd.key}`} open={expEd.open} onClose={expEd.close} item={expEd.item} onSaved={onFormSaved} />
+      <TravelDocForm key={`aid${docEd.key}`} open={docEd.open} onClose={docEd.close} item={docEd.item} documentIds={reviewDocs} onSaved={onFormSaved} />
     </div>
   );
 }
