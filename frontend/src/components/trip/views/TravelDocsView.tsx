@@ -12,7 +12,7 @@ import { fmtDate } from "@/lib/dates";
 import { api } from "@/lib/api";
 import { aiDocExtract, useAiStatus, type AiTravelDoc } from "@/lib/ai";
 import { cn, firstName } from "@/lib/format";
-import { DOC_KINDS, docAlerts, docStatus, docTitle, existingDoc, filledFields, maskNumber, STATUS_STYLE } from "@/lib/traveldocs";
+import { DOC_KINDS, docAlerts, docPhones, docStatus, docTitle, existingDoc, filledFields, maskNumber, STATUS_STYLE, telHref } from "@/lib/traveldocs";
 import type { TravelDoc, TravelDocKind } from "@/lib/types";
 import { Avatar, EmptyState, IconTile, itemVariants, listVariants, SectionHeader } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/Button";
@@ -181,12 +181,14 @@ function DocCard({ d, onEdit }: { d: TravelDoc; onEdit?: () => void }) {
   const [show, setShow] = useState(false);
   const k = DOC_KINDS[d.kind] ?? DOC_KINDS.other;
   const status = docStatus(d, data.trip.end_date ?? data.trip.start_date);
+  // El teléfono guardado y los que vengan en las notas (lo que Claude leyó de la póliza)
+  const phones = docPhones(d);
   return (
     <motion.div variants={itemVariants} className="card flex flex-col gap-3 p-4">
       <div className="flex items-start gap-3">
         <IconTile icon={k.icon} color={k.color} />
         <div className="min-w-0 flex-1">
-          <p className="truncate font-bold text-ink-900">{docTitle(d)}</p>
+          <p className="line-clamp-2 font-bold leading-snug text-ink-900" title={docTitle(d)}>{docTitle(d)}</p>
           <p className="truncate text-xs text-ink-400">{[d.issuer, d.kind !== "other" && d.title ? k.label : null].filter(Boolean).join(" · ") || k.label}</p>
         </div>
         {onEdit ? (
@@ -221,16 +223,35 @@ function DocCard({ d, onEdit }: { d: TravelDoc; onEdit?: () => void }) {
         {d.expires_on ? <span className="text-[11px] font-semibold text-ink-400">Vence {fmtDate(d.expires_on, { day: "numeric", month: "short", year: "numeric" })}</span> : null}
       </div>
 
-      {d.notes ? <p className="whitespace-pre-line text-xs text-ink-500">{d.notes}</p> : null}
+      {d.notes ? <p className="line-clamp-4 whitespace-pre-line text-xs leading-relaxed text-ink-500">{d.notes}</p> : null}
 
-      <div className="flex flex-wrap items-center gap-2">
-        {d.phone ? (
-          <a href={`tel:${d.phone.replace(/[^\d+]/g, "")}`} className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-emerald-700">
-            <Phone className="h-3.5 w-3.5" /> Llamar a asistencia
+      {phones.length ? (
+        <div className="flex flex-col gap-1.5">
+          <a
+            href={telHref(phones[0])}
+            className="flex items-center gap-3 rounded-2xl bg-emerald-600 px-4 py-3 text-white shadow-soft transition hover:bg-emerald-700 active:scale-[0.99]"
+          >
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/20">
+              <Phone className="h-4.5 w-4.5" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-bold leading-tight">{d.kind === "insurance" ? "Llamar a asistencia" : "Llamar"}</span>
+              <span className="block truncate text-xs font-semibold text-emerald-50/90">{phones[0]}</span>
+            </span>
           </a>
-        ) : null}
-        <Attachments entityType="travel_docs" entityId={d.id} category={k.category} compact className="ml-auto" emptyLabel="Adjuntar copia" />
-      </div>
+          {phones.length > 1 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {phones.slice(1).map((p) => (
+                <a key={p} href={telHref(p)} className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-100 transition hover:bg-emerald-100">
+                  <Phone className="h-3.5 w-3.5" /> {p}
+                </a>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      <Attachments entityType="travel_docs" entityId={d.id} category={k.category} compact className="w-full min-w-0" emptyLabel="Adjuntar copia" />
     </motion.div>
   );
 }
@@ -458,7 +479,7 @@ export function TravelDocsView() {
                   {canEdit && g.member ? (
                     <button
                       onClick={() => openNew({ kind: g.list.some((d) => d.kind === "passport") ? "visa" : "passport", member_id: g.member!.id })}
-                      className="flex min-h-24 items-center justify-center gap-1.5 rounded-3xl border-2 border-dashed border-ink-200 text-sm font-bold text-ink-400 transition hover:border-brand-300 hover:text-brand-600"
+                      className="flex min-h-24 items-center justify-center gap-1.5 self-start rounded-3xl border-2 border-dashed border-ink-200 text-sm font-bold text-ink-400 transition hover:border-brand-300 hover:text-brand-600"
                     >
                       <Plus className="h-4 w-4" /> Documento de {firstName(g.member.name)}
                     </button>

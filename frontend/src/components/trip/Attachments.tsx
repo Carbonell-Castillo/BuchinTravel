@@ -92,7 +92,7 @@ export function Attachments({
   if (!docs.length && !canEdit) return null;
 
   return (
-    <div className={cn("flex flex-wrap items-center gap-1.5", className)} onClick={(e) => e.stopPropagation()}>
+    <div className={cn("flex min-w-0 flex-wrap items-center gap-1.5", className)} onClick={(e) => e.stopPropagation()}>
       {docs.map((d) => (
         <button
           key={d.id}

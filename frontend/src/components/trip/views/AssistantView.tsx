@@ -16,7 +16,7 @@ import { destinationOn, lodgingOn } from "@/lib/trip";
 import { cn, firstName, money } from "@/lib/format";
 import { convert, useRates } from "@/lib/rates";
 import type { Activity, DocCategory, EntityType, Expense, Place, TravelDoc, TripDocument } from "@/lib/types";
-import { DOC_KINDS, existingDoc, filledFields, maskNumber } from "@/lib/traveldocs";
+import { DOC_KINDS, docPhones, existingDoc, filledFields, maskNumber } from "@/lib/traveldocs";
 import { matchMember } from "../Passengers";
 import { TravelDocForm } from "./TravelDocsView";
 import { Avatar, IconTile } from "@/components/ui/Bits";
@@ -113,7 +113,7 @@ function Proposal({ p, added, busy, onAdd, onReview }: { p: AiProposal; added: b
     return (
       <ProposalShell p={p} added={added} busy={busy} onAdd={onAdd} onReview={onReview} canEdit={canEdit} icon={<IconTile icon={dk.icon} color={dk.color} />}>
         <p className="text-[11px] font-semibold text-ink-400">
-          {[dk.label, holder ? firstName(holder.name) : p.passenger || "Todos", p.doc_number ? maskNumber(p.doc_number) : "", p.address, p.day ? `vence ${fmtDate(p.day, { day: "numeric", month: "short", year: "numeric" })}` : ""].filter(Boolean).join(" · ")}
+          {[dk.label, holder ? firstName(holder.name) : p.passenger || "Todos", p.doc_number ? maskNumber(p.doc_number) : "", p.address, docPhones({ phone: null, notes: p.notes })[0] ? `☎ ${docPhones({ phone: null, notes: p.notes })[0]}` : "", p.day ? `vence ${fmtDate(p.day, { day: "numeric", month: "short", year: "numeric" })}` : ""].filter(Boolean).join(" · ")}
         </p>
       </ProposalShell>
     );
@@ -458,6 +458,7 @@ export function AssistantView() {
         number: p.doc_number,
         issuer: p.address,
         expires_on: p.day,
+        phone: docPhones({ phone: null, notes: p.notes })[0] ?? null,
         notes: p.notes,
       };
       // Si ya existe (p. ej. el pasaporte de Sofía sin número), se completa en lugar de duplicarlo
@@ -528,7 +529,7 @@ export function AssistantView() {
       pendingMark.current = { msg, idx, p };
       const who = p.passenger ? matchMember(data.members, p.passenger) : undefined;
       setReviewDocs(p.document_ids ?? []);
-      docEd.openNew({ kind: p.doc_kind ?? "other", member_id: who?.id ?? null, title: p.title, number: p.doc_number ?? null, issuer: p.address, expires_on: p.day, notes: p.notes });
+      docEd.openNew({ kind: p.doc_kind ?? "other", member_id: who?.id ?? null, title: p.title, number: p.doc_number ?? null, issuer: p.address, expires_on: p.day, phone: docPhones({ phone: null, notes: p.notes })[0] ?? null, notes: p.notes });
       return;
     }
     if (p.kind === "expense" && review) {

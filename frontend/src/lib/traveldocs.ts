@@ -97,3 +97,27 @@ export function existingDoc(docs: TravelDoc[], kind: TravelDocKind, memberId: nu
 export function filledFields<T extends Record<string, unknown>>(v: T): Partial<T> {
   return Object.fromEntries(Object.entries(v).filter(([, x]) => x != null && x !== "")) as Partial<T>;
 }
+
+/**
+ * Teléfonos para llamar: el del documento y los que vengan escritos en las notas
+ * ("Asistencia: (+1) 2018016266, (+34) 910602847"). Ignora fechas, montos y folios (menos de 9 dígitos).
+ */
+export function docPhones(d: Pick<TravelDoc, "phone" | "notes">): string[] {
+  const out: string[] = [];
+  const add = (raw: string) => {
+    const s = raw.trim().replace(/[.,;]+$/, "");
+    const digits = s.replace(/\D/g, "");
+    if (digits.length < 9 || digits.length > 15) return;
+    if (/^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}/.test(s)) return; // fecha
+    if (!out.some((x) => x.replace(/\D/g, "").endsWith(digits.slice(-9)))) out.push(s);
+  };
+  if (d.phone) add(d.phone);
+  for (const m of (d.notes ?? "").matchAll(/(?:\(\s*\+?\d{1,4}\s*\)|\+\d{1,4})?[\s.-]*\d[\d\s.-]{7,}\d/g)) add(m[0]);
+  return out;
+}
+
+/** Para el enlace tel: "(+34) 910 602 847" → "+34910602847" */
+export const telHref = (phone: string) => {
+  const plus = /^\s*\(?\s*\+/.test(phone);
+  return `tel:${plus ? "+" : ""}${phone.replace(/\D/g, "")}`;
+};
