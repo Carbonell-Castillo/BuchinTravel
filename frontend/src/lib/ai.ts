@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { todayISO } from "./dates";
-import type { Category, TrainMode } from "./types";
+import type { Category, ExpenseCategory, TrainMode } from "./types";
 import type { RouteStep } from "./route";
 
 export interface AiStatus {
@@ -14,7 +14,7 @@ export interface AiStatus {
 }
 
 export interface AiProposal {
-  kind: "place" | "activity" | "checklist" | "note" | "attach";
+  kind: "place" | "activity" | "checklist" | "note" | "attach" | "expense";
   title: string;
   category: Category;
   day: string | null;
@@ -34,6 +34,10 @@ export interface AiProposal {
   car?: string | null;
   /** Pasos para llegar (actividades) */
   route?: RouteStep[];
+  /** Gasto (kind "expense"): total, moneda y categoría */
+  amount?: number | null;
+  currency?: string | null;
+  expense_category?: ExpenseCategory;
 }
 
 export interface AiChatAttachment {
@@ -43,7 +47,16 @@ export interface AiChatAttachment {
 }
 
 /** Vuelos, trenes y hospedajes que Claude encontró en los adjuntos del chat */
-export type AiBookings = Pick<AiExtraction, "flights" | "trains" | "lodgings" | "document_ids">;
+export type AiBookings = Pick<AiExtraction, "flights" | "trains" | "lodgings" | "document_ids" | "expenses">;
+
+/** Total pagado que Claude leyó en un boleto, reserva o recibo */
+export interface AiPrice {
+  amount: number;
+  currency: string;
+  paid_on: string | null;
+  concept: string;
+  document_id: number | null;
+}
 
 export interface AiChatMessage {
   role: "user" | "assistant";
@@ -86,6 +99,7 @@ export interface AiExtraction {
     baggage: string;
     notes: string;
     passengers?: AiPassenger[];
+    price?: AiPrice | null;
     document_id?: number | null;
   }[];
   trains?: {
@@ -105,6 +119,7 @@ export interface AiExtraction {
     booking_ref: string;
     notes: string;
     passengers?: AiPassenger[];
+    price?: AiPrice | null;
     document_id?: number | null;
   }[];
   lodgings: {
@@ -117,9 +132,12 @@ export interface AiExtraction {
     cost: number | null;
     currency: string;
     notes: string;
+    price?: AiPrice | null;
     document_id?: number | null;
   }[];
-  entries: { title: string; category: Category; day: string | null; start_time: string | null; address: string; notes: string; document_id?: number | null }[];
+  entries: { title: string; category: Category; day: string | null; start_time: string | null; address: string; notes: string; price?: AiPrice | null; document_id?: number | null }[];
+  /** Recibos o pagos sueltos (restaurante, tienda, taxi…) */
+  expenses?: AiPrice[];
 }
 
 export interface AiPlaceInfo {

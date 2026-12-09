@@ -95,29 +95,39 @@ function ai_booking_schemas(): array
         'car' => ['type' => 'string', 'description' => 'Coche/vagón (trenes) o vacío'],
         'file' => ['type' => 'integer', 'description' => 'Archivo con el boleto o pase de ESTA persona (0 si no tiene uno propio)'],
     ]);
+    // Pagos en una lista plana: el total de cada boleto/reserva/recibo, para registrarlo como gasto
+    // (solo texto, sin enums ni enteros: el esquema completo de extract está al límite de tamaño)
+    $payment = ai_obj([
+        'ref' => ['type' => 'string', 'description' => 'A qué corresponde: "flight N", "train N", "lodging N" o "entry N" (N = posición en su lista, desde 1); "other" si es un recibo o compra suelta'],
+        'concept' => ['type' => 'string', 'description' => 'Qué se pagó, breve: "Vuelo MEX-NRT", "Entradas teamLab x2", "Cena en Ichiran"'],
+        'amount' => ['type' => 'string', 'description' => 'Total pagado como número sin símbolo ni separador de miles (p. ej. 7600 o 1234.50)'],
+        'currency' => ['type' => 'string', 'description' => 'Código ISO de 3 letras (JPY, MXN, EUR…)'],
+        'paid_on' => ['type' => 'string', 'description' => 'Fecha de compra o pago YYYY-MM-DD, o vacío'],
+    ]);
     return [
+        'payment' => $payment,
         'flight' => ai_obj([
             'airline' => $str, 'flight_number' => $str,
             'from_code' => ['type' => 'string', 'description' => 'Código IATA de 3 letras'], 'from_city' => $str,
             'to_code' => ['type' => 'string', 'description' => 'Código IATA de 3 letras'], 'to_city' => $str,
             'depart_at' => ['type' => 'string', 'description' => 'YYYY-MM-DDTHH:MM hora local de salida'],
             'arrive_at' => ['type' => 'string', 'description' => 'YYYY-MM-DDTHH:MM hora local de llegada o vacío'],
-            'terminal' => $str, 'gate' => $str,
+            'terminal' => $str,
             'seats' => ['type' => 'string', 'description' => 'Todos los asientos juntos, p. ej. "23A, 23B"'],
-            'booking_ref' => $str, 'baggage' => $str,
-            'notes' => ['type' => 'string', 'description' => 'Clase, escalas u otros datos útiles'],
+            'booking_ref' => $str,
+            'notes' => ['type' => 'string', 'description' => 'Puerta, equipaje, clase, escalas u otros datos útiles'],
             'file' => $file,
         ]),
         'train' => ai_obj([
-            'mode' => ['type' => 'string', 'enum' => AI_TRAIN_MODES, 'description' => 'highspeed para trenes bala/alta velocidad (Shinkansen, AVE, KTX, TGV…)'],
+            // Texto (no enum) para no pasar el límite de tamaño del esquema; se valida al limpiar
+            'mode' => ['type' => 'string', 'description' => 'Uno de: train, highspeed (tren bala: Shinkansen, AVE, KTX, TGV…), bus, ferry, other'],
             'operator' => ['type' => 'string', 'description' => 'Compañía: JR East, Renfe, Korail…'],
             'number' => ['type' => 'string', 'description' => 'Nombre o número del tren/bus: Nozomi 225, AVE 03061…'],
             'from_station' => $str, 'from_city' => $str, 'to_station' => $str, 'to_city' => $str,
             'depart_at' => ['type' => 'string', 'description' => 'YYYY-MM-DDTHH:MM hora local de salida'],
             'arrive_at' => ['type' => 'string', 'description' => 'YYYY-MM-DDTHH:MM hora local de llegada o vacío'],
             'platform' => ['type' => 'string', 'description' => 'Andén/vía o vacío'],
-            'car' => ['type' => 'string', 'description' => 'Coche/vagón (si todos van en el mismo) o vacío'],
-            'seats' => $str, 'seat_class' => ['type' => 'string', 'description' => 'Clase: Turista, Green Car, Primera…'],
+            'seat_class' => ['type' => 'string', 'description' => 'Clase: Turista, Green Car, Primera…'],
             'booking_ref' => $str, 'notes' => $str,
             'file' => $file,
         ]),
@@ -127,14 +137,12 @@ function ai_booking_schemas(): array
             'check_in' => ['type' => 'string', 'description' => 'YYYY-MM-DDTHH:MM o vacío'],
             'check_out' => ['type' => 'string', 'description' => 'YYYY-MM-DDTHH:MM o vacío'],
             'confirmation' => $str, 'phone' => $str,
-            'cost' => ['type' => 'string', 'description' => 'Total como número sin símbolo, o vacío'],
-            'currency' => ['type' => 'string', 'description' => 'Código ISO de 3 letras o vacío'],
             'notes' => $str,
             'file' => $file,
         ]),
         'entry' => ai_obj([
             'title' => ['type' => 'string', 'description' => 'Nombre del lugar o evento de la entrada'],
-            'category' => ['type' => 'string', 'enum' => AI_CATEGORIES],
+            'category' => ['type' => 'string', 'description' => 'Uno de: food, cafe, bar, sight, museum, nature, shopping, tour, transport, other'],
             'day' => ['type' => 'string', 'description' => 'YYYY-MM-DD o vacío'],
             'start_time' => ['type' => 'string', 'description' => 'HH:MM o vacío'],
             'address' => $str,
@@ -177,9 +185,42 @@ function ai_clean_bookings(array $out, array $docIds): array
     }
     $pax = static fn (string $kind, int $i) => $byLeg[$kind][$i + 1] ?? [];
 
+    // Pagos (lista plana) → precio de cada vuelo/tren/hospedaje/entrada, o gasto suelto
+    $prices = ['flight' => [], 'train' => [], 'lodging' => [], 'entry' => []];
+    $loose = [];
+    foreach (array_slice((array) ($out['payments'] ?? []), 0, 30) as $p) {
+        $amount = str_replace([',', ' '], '', $clean($p['amount'] ?? ''));
+        $cur = strtoupper($clean($p['currency'] ?? ''));
+        if (!is_numeric($amount) || (float) $amount <= 0 || !preg_match('/^[A-Z]{3}$/', $cur)) {
+            continue;
+        }
+        $price = [
+            'amount' => round((float) $amount, 2),
+            'currency' => $cur,
+            'paid_on' => valid_date($clean($p['paid_on'] ?? '')),
+            'concept' => mb_substr($clean($p['concept'] ?? ''), 0, 120),
+            'document_id' => null,
+        ];
+        $kind = 'other';
+        $index = 0;
+        if (preg_match('/^(flight|train|lodging|entry)\s*#?\s*(\d+)/i', $clean($p['ref'] ?? ''), $m)) {
+            $kind = strtolower($m[1]);
+            $index = (int) $m[2];
+        }
+        if (isset($prices[$kind]) && $index > 0) {
+            $prices[$kind][$index] = $price;
+        } else {
+            $loose[] = $price;
+        }
+    }
+    $price = static fn (string $kind, int $i) => $prices[$kind][$i + 1] ?? null;
+
     $flights = (array) ($out['flights'] ?? []);
     $trains = (array) ($out['trains'] ?? []);
+    $lodgings = (array) ($out['lodgings'] ?? []);
+    $entries = (array) ($out['entries'] ?? []);
     return [
+        'expenses' => $loose,
         'flights' => array_values(array_filter(array_map(static fn ($f, $i) => [
             'airline' => $clean($f['airline'] ?? ''), 'flight_number' => strtoupper($clean($f['flight_number'] ?? '')),
             'from_code' => strtoupper(mb_substr($clean($f['from_code'] ?? ''), 0, 8)), 'from_city' => $clean($f['from_city'] ?? ''),
@@ -188,6 +229,7 @@ function ai_clean_bookings(array $out, array $docIds): array
             'terminal' => $clean($f['terminal'] ?? ''), 'gate' => $clean($f['gate'] ?? ''), 'seats' => $clean($f['seats'] ?? ''),
             'booking_ref' => strtoupper($clean($f['booking_ref'] ?? '')), 'baggage' => $clean($f['baggage'] ?? ''), 'notes' => $clean($f['notes'] ?? ''),
             'passengers' => $pax('flight', (int) $i),
+            'price' => $price('flight', (int) $i),
             'document_id' => $src($f['file'] ?? 1),
         ], $flights, array_keys($flights)), static fn ($f) => $f['from_code'] !== '' || $f['to_code'] !== '')),
         'trains' => array_values(array_filter(array_map(static fn ($t, $i) => [
@@ -196,26 +238,32 @@ function ai_clean_bookings(array $out, array $docIds): array
             'from_station' => $clean($t['from_station'] ?? ''), 'from_city' => $clean($t['from_city'] ?? ''),
             'to_station' => $clean($t['to_station'] ?? ''), 'to_city' => $clean($t['to_city'] ?? ''),
             'depart_at' => $dt($t['depart_at'] ?? ''), 'arrive_at' => $dt($t['arrive_at'] ?? ''),
-            'platform' => $clean($t['platform'] ?? ''), 'car' => $clean($t['car'] ?? ''), 'seats' => $clean($t['seats'] ?? ''),
+            'platform' => $clean($t['platform'] ?? ''),
+            // Coche y asientos: de los pasajeros (o de lo que venga, si se pidió así)
+            'car' => $clean($t['car'] ?? '') ?: (count(array_unique(array_filter(array_column($pax('train', (int) $i), 'car')))) === 1 ? (string) array_values(array_filter(array_column($pax('train', (int) $i), 'car')))[0] : ''),
+            'seats' => $clean($t['seats'] ?? '') ?: implode(', ', array_filter(array_column($pax('train', (int) $i), 'seat'))),
             'seat_class' => $clean($t['seat_class'] ?? ''), 'booking_ref' => strtoupper($clean($t['booking_ref'] ?? '')), 'notes' => $clean($t['notes'] ?? ''),
             'passengers' => $pax('train', (int) $i),
+            'price' => $price('train', (int) $i),
             'document_id' => $src($t['file'] ?? 1),
         ], $trains, array_keys($trains)), static fn ($t) => $t['from_station'] !== '' || $t['to_station'] !== '')),
-        'lodgings' => array_values(array_filter(array_map(static fn ($l) => [
+        'lodgings' => array_values(array_filter(array_map(static fn ($l, $i) => [
             'name' => $clean($l['name'] ?? ''), 'address' => $clean($l['address'] ?? ''),
             'check_in' => $dt($l['check_in'] ?? ''), 'check_out' => $dt($l['check_out'] ?? ''),
             'confirmation' => $clean($l['confirmation'] ?? ''), 'phone' => $clean($l['phone'] ?? ''),
-            'cost' => is_numeric(str_replace(',', '', $clean($l['cost'] ?? ''))) ? (float) str_replace(',', '', $clean($l['cost'])) : null,
-            'currency' => strtoupper($clean($l['currency'] ?? '')), 'notes' => $clean($l['notes'] ?? ''),
+            'cost' => $price('lodging', (int) $i)['amount'] ?? null,
+            'currency' => $price('lodging', (int) $i)['currency'] ?? '', 'notes' => $clean($l['notes'] ?? ''),
+            'price' => $price('lodging', (int) $i),
             'document_id' => $src($l['file'] ?? 1),
-        ], (array) ($out['lodgings'] ?? [])), static fn ($l) => $l['name'] !== '')),
-        'entries' => array_values(array_filter(array_map(static fn ($e) => [
+        ], $lodgings, array_keys($lodgings)), static fn ($l) => $l['name'] !== '')),
+        'entries' => array_values(array_filter(array_map(static fn ($e, $i) => [
             'title' => $clean($e['title'] ?? ''),
             'category' => in_array($e['category'] ?? '', AI_CATEGORIES, true) ? $e['category'] : 'tour',
             'day' => valid_date($clean($e['day'] ?? '')), 'start_time' => preg_match('/^\d{1,2}:\d{2}$/', $clean($e['start_time'] ?? '')) ? $clean($e['start_time']) : null,
             'address' => $clean($e['address'] ?? ''), 'notes' => $clean($e['notes'] ?? ''),
+            'price' => $price('entry', (int) $i),
             'document_id' => $src($e['file'] ?? 1),
-        ], (array) ($out['entries'] ?? [])), static fn ($e) => $e['title'] !== '')),
+        ], $entries, array_keys($entries)), static fn ($e) => $e['title'] !== '')),
     ];
 }
 
@@ -234,6 +282,7 @@ function ai_extract_docs(string $key, array $docs, array $blocks): array
                     ? 'Estos ' . count($docs) . ' archivos (capturas, PDFs o fotos) son parte del mismo viaje. Extrae los datos de TODOS los vuelos (cada tramo por separado), trenes/buses/ferris (cada tramo por separado), hospedajes y entradas o boletos a lugares/eventos que contengan. Si el mismo vuelo, tren, hospedaje o entrada aparece en varios archivos (p. ej. un pase de abordar por persona), inclúyelo UNA sola vez combinando los datos, y en file pon el archivo con más información. En summary describe en una frase en español qué contienen los archivos.'
                     : 'Este archivo es parte de un viaje. Extrae los datos de TODOS los vuelos (cada tramo por separado), trenes/buses/ferris (cada tramo por separado), hospedajes y entradas o boletos a lugares/eventos que contenga. En summary describe en una frase en español qué es el documento.')
                     . ' En passengers pon a cada persona con nombre que aparezca en un vuelo o tren: kind (flight/train), index (posición de ese vuelo o tren en su lista, empezando en 1), su asiento, su coche y el archivo con SU boleto o pase.'
+                    . ' En payments pon el TOTAL pagado que aparezca (precio, total, importe, amount, 合計, 金額…) con su moneda: ref "flight N", "train N", "lodging N" o "entry N" si es de un vuelo, tren, hospedaje o entrada de las listas; ref "other" si es un recibo o compra suelta (restaurante, tienda, taxi). Si un mismo total cubre varios tramos, ponlo una sola vez en el primero. Solo montos que aparezcan escritos: nunca los estimes.'
                     . ' Usa la hora local tal como aparece. Deja en cadena vacía lo que no aparezca; no inventes datos.'],
             ],
         ]],
@@ -248,6 +297,7 @@ function ai_extract_docs(string $key, array $docs, array $blocks): array
                     'passengers' => ['type' => 'array', 'items' => $sc['passenger']],
                     'lodgings' => ['type' => 'array', 'items' => $sc['lodging']],
                     'entries' => ['type' => 'array', 'items' => $sc['entry']],
+                    'payments' => ['type' => 'array', 'items' => $sc['payment']],
                 ]),
             ],
         ],
@@ -386,13 +436,14 @@ Cómo responder:
 
 Propuestas:
 - Cuando recomiendes cosas concretas que el usuario podría guardar (un restaurante o atracción, una actividad para un día, un pendiente, una nota útil), además de mencionarlas en "reply" agrégalas en "proposals" para que pueda guardarlas con un toque. Máximo 8 por respuesta.
-- kind "place": lugar para guardar. "activity": algo para un día concreto del itinerario (day en YYYY-MM-DD dentro de las fechas del viaje; start_time y end_time HH:MM si aplica). "checklist": pendiente o cosa para la maleta (list "todo" o "packing"); si es algo que hay que hacer un día concreto del viaje (comprar la tarjeta de transporte al llegar, recoger entradas, hacer check-in en línea), pon ese day. "note": información útil para guardar (title + notes). "attach": guardar archivos adjuntos en algo que YA existe (target = "tipo#id" con el #id de los datos).
+- kind "place": lugar para guardar. "activity": algo para un día concreto del itinerario (day en YYYY-MM-DD dentro de las fechas del viaje; start_time y end_time HH:MM si aplica). "checklist": pendiente o cosa para la maleta (list "todo" o "packing"); si es algo que hay que hacer un día concreto del viaje (comprar la tarjeta de transporte al llegar, recoger entradas, hacer check-in en línea), pon ese day. "note": información útil para guardar (title + notes). "attach": guardar archivos adjuntos en algo que YA existe (target = "tipo#id" con el #id de los datos). "expense": un gasto pagado (title = concepto, amount = número sin símbolo, currency = código ISO, expense_category, day = fecha de pago si se conoce).
 - Usa cadena vacía, 0 o lista vacía en los campos que no apliquen. En destination_city pon la ciudad del destino registrado al que pertenece, si aplica.
 - route (en "activity", o en "attach" a una actividad existente): si el usuario pide cómo llegar, o la actividad está lejos o requiere transbordos, arma los pasos para llegar desde el hospedaje de ese día (o desde donde indique el usuario): un paso por tramo (caminar, metro, tren, bus, taxi…), con línea/dirección, estación de bajada/salida y minutos aproximados. Máximo 8 pasos. Si no aplica, lista vacía.
 - Si la pregunta no amerita propuestas, deja "proposals" vacío.
 
 Archivos adjuntos (cuando el mensaje trae "Archivo N"):
 - El usuario quiere que guardes lo que contienen. Lee fechas, horas, lugar, nombres y asientos con cuidado.
+- Si el archivo muestra un precio o total pagado (entradas, boletos, reservas, recibos, tickets de compra), agrega ADEMÁS una propuesta "expense" con ese monto y moneda tal como aparecen (nunca los estimes), con files del archivo. Un recibo o ticket suelto (restaurante, tienda, taxi, súper) es solo "expense". No dupliques un gasto que ya esté en GASTOS de los datos.
 - Entradas o reservas a museos, eventos, tours, restaurantes, parques, conciertos → "activity" con el día y la hora del boleto (o los que diga el usuario), address, notes con lo útil (número de boleto, puerta, personas) y en files los números de archivo que le pertenecen. Si la actividad ya está en el itinerario (#id), usa "attach" con target "activities#id"; si el boleto trae otra hora, pon en start_time/end_time la del boleto, y si pidió cómo llegar (o lo describes en reply), pon los pasos en route: la app actualiza la actividad con eso.
 - Vuelos, trenes/buses/ferris u hospedajes NUEVOS (que no están en los datos) → pon el número de esos archivos en booking_files; la app los leerá con detalle y los mostrará para guardar. Menciónalos en reply.
 - Boleto o pase de UNA persona para un vuelo o tren que YA está registrado (mismo número y fecha) → "attach" con target "flights#id" o "trains#id", passenger (nombre de la persona), seat y car si aparecen.
@@ -408,7 +459,7 @@ TXT,
 
     $sc = ai_booking_schemas();
     $proposalSchema = ai_obj([
-        'kind'             => ['type' => 'string', 'enum' => ['place', 'activity', 'checklist', 'note', 'attach']],
+        'kind'             => ['type' => 'string', 'enum' => ['place', 'activity', 'checklist', 'note', 'attach', 'expense']],
         'title'            => ['type' => 'string', 'description' => 'Nombre del lugar, actividad, pendiente o título de la nota (en attach: qué se guarda)'],
         'category'         => ['type' => 'string', 'enum' => AI_CATEGORIES],
         'day'              => ['type' => 'string', 'description' => 'YYYY-MM-DD o vacío'],
@@ -424,6 +475,9 @@ TXT,
         'seat'             => ['type' => 'string'],
         'car'              => ['type' => 'string'],
         'route'            => ['type' => 'array', 'items' => $sc['step']],
+        'amount'           => ['type' => 'string', 'description' => 'Solo expense: total como número sin símbolo; vacío en lo demás'],
+        'currency'         => ['type' => 'string', 'description' => 'Solo expense: código ISO de 3 letras'],
+        'expense_category' => ['type' => 'string', 'enum' => ['food', 'lodging', 'transport', 'flights', 'activities', 'shopping', 'other']],
     ]);
     $withFiles = (bool) $docs;
     $props = [
@@ -458,7 +512,12 @@ TXT,
         if (!is_array($p) || trim((string) ($p['title'] ?? '')) === '') {
             continue;
         }
-        $kind = in_array($p['kind'] ?? '', ['place', 'activity', 'checklist', 'note', 'attach'], true) ? $p['kind'] : 'note';
+        $kind = in_array($p['kind'] ?? '', ['place', 'activity', 'checklist', 'note', 'attach', 'expense'], true) ? $p['kind'] : 'note';
+        $amount = str_replace([',', ' '], '', trim((string) ($p['amount'] ?? '')));
+        $currency = strtoupper(trim((string) ($p['currency'] ?? '')));
+        if ($kind === 'expense' && (!is_numeric($amount) || (float) $amount <= 0 || !preg_match('/^[A-Z]{3}$/', $currency))) {
+            continue; // un gasto sin monto o moneda claros no sirve
+        }
         $destId = null;
         $city = mb_strtolower(trim((string) ($p['destination_city'] ?? '')));
         foreach ($dests as $d) {
@@ -498,6 +557,9 @@ TXT,
             'seat'           => mb_strtoupper(mb_substr(trim((string) ($p['seat'] ?? '')), 0, 20)) ?: null,
             'car'            => mb_substr(trim((string) ($p['car'] ?? '')), 0, 20) ?: null,
             'route'          => $kind === 'activity' || $targetType === 'activities' ? ai_clean_steps($p['route'] ?? []) : [],
+            'amount'         => $kind === 'expense' ? round((float) $amount, 2) : null,
+            'currency'       => $kind === 'expense' ? $currency : null,
+            'expense_category' => in_array($p['expense_category'] ?? '', ['food', 'lodging', 'transport', 'flights', 'activities', 'shopping', 'other'], true) ? $p['expense_category'] : 'other',
         ];
     }
 
@@ -512,12 +574,27 @@ TXT,
             error_log('[BuchinTravel] Lectura de reservas en el chat: ' . $e->getMessage());
         }
     }
+    // Un mismo pago no se propone dos veces: si ya viene como precio de una reserva leída, se quita la propuesta "expense"
+    $seen = [];
+    foreach (['flights', 'trains', 'lodgings'] as $k) {
+        foreach ($bookings[$k] ?? [] as $item) {
+            if (!empty($item['price'])) {
+                $seen[$item['price']['currency'] . '|' . $item['price']['amount']] = true;
+            }
+        }
+    }
+    foreach ($bookings['expenses'] ?? [] as $x) {
+        $seen[$x['currency'] . '|' . $x['amount']] = true;
+    }
+    $proposals = array_values(array_filter($proposals, static fn ($p) => $p['kind'] !== 'expense' || !isset($seen[$p['currency'] . '|' . $p['amount']])));
+
     json_out([
         'reply'        => (string) ($data['reply'] ?? ''),
         'proposals'    => $proposals,
         'flights'      => $bookings['flights'],
         'trains'       => $bookings['trains'],
         'lodgings'     => $bookings['lodgings'],
+        'expenses'     => $bookings['expenses'] ?? [],
         'document_ids' => $docIds,
         'usage'        => ['input' => $msg->usage->inputTokens, 'output' => $msg->usage->outputTokens, 'cache_read' => $msg->usage->cacheReadInputTokens],
     ]);

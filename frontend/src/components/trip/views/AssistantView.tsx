@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUp, CalendarDays, Check, CheckCheck, ClipboardPaste, Compass, FileText, KeyRound, ListChecks, type LucideIcon, MapPin, MessageCircle, Paperclip, Pencil, RotateCcw, Search, Sparkles, StickyNote, Ticket, UtensilsCrossed, X } from "lucide-react";
+import { ArrowUp, CalendarDays, Check, CheckCheck, ClipboardPaste, Compass, FileText, KeyRound, ListChecks, type LucideIcon, MapPin, MessageCircle, Paperclip, Pencil, Receipt, RotateCcw, Search, Sparkles, StickyNote, Ticket, UtensilsCrossed, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { AI_MODEL_LABEL, aiChat, useAiStatus, type AiChatMessage, type AiProposal } from "@/lib/ai";
@@ -11,16 +11,17 @@ import { geocode } from "@/lib/maps";
 import { takeShared } from "@/lib/share";
 import { countryName } from "@/lib/countries";
 import { addDays, fmtDate, fmtTime, todayISO, tripPhase } from "@/lib/dates";
-import { CATEGORIES } from "@/lib/theme";
+import { CATEGORIES, EXPENSE_CATEGORIES } from "@/lib/theme";
 import { destinationOn, lodgingOn } from "@/lib/trip";
-import { cn, firstName } from "@/lib/format";
-import type { Activity, DocCategory, EntityType, Place, TripDocument } from "@/lib/types";
+import { cn, firstName, money } from "@/lib/format";
+import { convert, useRates } from "@/lib/rates";
+import type { Activity, DocCategory, EntityType, Expense, Place, TripDocument } from "@/lib/types";
 import { Avatar, IconTile } from "@/components/ui/Bits";
 import { Button, buttonClass } from "@/components/ui/Button";
 import { Markdown } from "@/components/ui/Markdown";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/components/ui/Toast";
-import { ActivityForm, PlaceForm } from "../forms";
+import { ActivityForm, ExpenseForm, PlaceForm } from "../forms";
 import { ACCEPT, DocIcon, useUploader } from "../Attachments";
 import { AI_READABLE } from "../AiImport";
 import { BookingResults, bookingCount } from "../BookingResults";
@@ -34,6 +35,7 @@ const KIND: Record<AiProposal["kind"], { icon: LucideIcon; label: string }> = {
   checklist: { icon: ListChecks, label: "Pendiente" },
   note: { icon: StickyNote, label: "Nota" },
   attach: { icon: Ticket, label: "Boleto" },
+  expense: { icon: Receipt, label: "Gasto" },
 };
 
 const MAX_FILES = 8;
@@ -41,7 +43,7 @@ const TARGET_LABEL: Record<string, string> = { activities: "actividad", flights:
 const DOC_CAT: Record<string, DocCategory> = { activities: "entry", places: "entry", flights: "flight", trains: "transport", passes: "transport", lodgings: "lodging" };
 
 /** Se guarda con un toque (sin abrir formulario) */
-const direct = (p: AiProposal) => p.kind === "checklist" || p.kind === "note" || p.kind === "attach" || (p.kind === "activity" && !!p.day);
+const direct = (p: AiProposal) => p.kind === "checklist" || p.kind === "note" || p.kind === "attach" || p.kind === "expense" || (p.kind === "activity" && !!p.day);
 
 interface Staged {
   id: string;
@@ -93,8 +95,15 @@ function Proposal({ p, added, busy, onAdd, onReview }: { p: AiProposal; added: b
                   return t ? `${t.from_station} → ${t.to_station}` : undefined;
                 })()
       : undefined;
+  // Gasto: monto y su equivalente en la moneda del viaje
+  const base = data.trip.currency;
+  const isExpense = p.kind === "expense" && p.amount != null && !!p.currency;
+  const rates = useRates(base, isExpense && p.currency !== base);
+  const inBase = isExpense && p.currency !== base ? convert(p.amount!, p.currency!, base, rates) : null;
+  const ecat = EXPENSE_CATEGORIES[p.expense_category ?? "other"] ?? EXPENSE_CATEGORIES.other;
+  const dupExpense = isExpense && data.expenses.some((e) => e.currency === p.currency && Math.abs(e.amount - p.amount!) < 0.01);
   const meta = [
-    p.kind === "checklist" ? (p.list === "packing" ? "Equipaje" : "Pendiente") : p.kind === "note" ? "Nota" : p.kind === "attach" ? `A ${TARGET_LABEL[p.target_type ?? ""] ?? "registro"}${target ? `: ${target}` : ""}` : cat.label,
+    p.kind === "expense" ? ecat.label : p.kind === "checklist" ? (p.list === "packing" ? "Equipaje" : "Pendiente") : p.kind === "note" ? "Nota" : p.kind === "attach" ? `A ${TARGET_LABEL[p.target_type ?? ""] ?? "registro"}${target ? `: ${target}` : ""}` : cat.label,
     p.day ? fmtDate(p.day, { weekday: "short", day: "numeric", month: "short" }) : p.kind === "activity" ? "Sin día" : "",
     p.start_time ? fmtTime(p.start_time) + (p.end_time ? `–${fmtTime(p.end_time)}` : "") : "",
     p.passenger ? [p.passenger, p.car ? `coche ${p.car}` : "", p.seat ? `asiento ${p.seat}` : ""].filter(Boolean).join(" · ") : "",
@@ -105,9 +114,22 @@ function Proposal({ p, added, busy, onAdd, onReview }: { p: AiProposal; added: b
   const newTime = existingAct && p.start_time && p.start_time !== existingAct.start_time?.slice(0, 5) ? p.start_time : null;
   return (
     <motion.div layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="flex items-start gap-3 rounded-2xl bg-white p-3 ring-1 ring-ink-900/5">
-      {p.kind === "place" || p.kind === "activity" ? <IconTile icon={cat.icon} color={cat.color} /> : <IconTile icon={k.icon} color={p.kind === "attach" ? "#0ea5e9" : "#64748b"} />}
+      {p.kind === "place" || p.kind === "activity" ? (
+        <IconTile icon={cat.icon} color={cat.color} />
+      ) : p.kind === "expense" ? (
+        <IconTile icon={ecat.icon} color={ecat.color} />
+      ) : (
+        <IconTile icon={k.icon} color={p.kind === "attach" ? "#0ea5e9" : "#64748b"} />
+      )}
       <div className="min-w-0 flex-1">
         <p className="text-sm font-bold leading-snug text-ink-800">{p.title}</p>
+        {isExpense ? (
+          <p className="font-display text-lg font-bold leading-tight text-ink-900">
+            {money(p.amount!, p.currency!)}
+            {inBase != null ? <span className="ml-1.5 text-xs font-semibold text-ink-400">≈ {money(inBase, base)} {base}</span> : null}
+          </p>
+        ) : null}
+        {dupExpense && !added ? <p className="text-[11px] font-bold text-amber-700">Ya tienes un gasto con ese monto: revisa que no se duplique.</p> : null}
         <p className="text-[11px] font-semibold text-ink-400">{meta.join(" · ")}</p>
         {p.notes && p.kind !== "note" ? <p className="mt-0.5 line-clamp-2 text-xs text-ink-500">{p.notes}</p> : null}
         {newTime ? (
@@ -172,6 +194,7 @@ export function AssistantView() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const placeEd = useEditor<Place>();
   const actEd = useEditor<Activity>();
+  const expEd = useEditor<Expense>();
   const pendingMark = useRef<{ msg: number; idx: number; p: AiProposal } | null>(null);
   const [reviewDocs, setReviewDocs] = useState<number[]>([]);
   const { upload, progress } = useUploader();
@@ -298,7 +321,7 @@ export function AssistantView() {
     setPhase(readable.length ? (readable.length > 1 ? `Claude está leyendo tus ${readable.length} archivos…` : "Claude está leyendo tu archivo…") : null);
     try {
       const r = await aiChat(data.trip.id, next, readable.map((d) => d.id));
-      const bookings = r.flights?.length || r.trains?.length || r.lodgings?.length ? { flights: r.flights ?? [], trains: r.trains ?? [], lodgings: r.lodgings ?? [], document_ids: r.document_ids } : undefined;
+      const bookings = r.flights?.length || r.trains?.length || r.lodgings?.length || r.expenses?.length ? { flights: r.flights ?? [], trains: r.trains ?? [], lodgings: r.lodgings ?? [], expenses: r.expenses ?? [], document_ids: r.document_ids } : undefined;
       setMessages((m) => [...m, { role: "assistant", content: r.reply, proposals: r.proposals, bookings, added: [] }]);
     } catch (e) {
       setMessages((m) => [...m, { role: "assistant", content: (e as Error).message, error: true }]);
@@ -318,7 +341,7 @@ export function AssistantView() {
     try {
       const ids = (last.attachments ?? []).filter((a) => AI_READABLE.includes(a.mime)).map((a) => a.id);
       const r = await aiChat(data.trip.id, next, ids);
-      const bookings = r.flights?.length || r.trains?.length || r.lodgings?.length ? { flights: r.flights ?? [], trains: r.trains ?? [], lodgings: r.lodgings ?? [], document_ids: r.document_ids } : undefined;
+      const bookings = r.flights?.length || r.trains?.length || r.lodgings?.length || r.expenses?.length ? { flights: r.flights ?? [], trains: r.trains ?? [], lodgings: r.lodgings ?? [], expenses: r.expenses ?? [], document_ids: r.document_ids } : undefined;
       setMessages((m) => [...m, { role: "assistant", content: r.reply, proposals: r.proposals, bookings, added: [] }]);
     } catch (e) {
       setMessages((m) => [...m, { role: "assistant", content: (e as Error).message, error: true }]);
@@ -351,6 +374,18 @@ export function AssistantView() {
   /** Guarda una propuesta sin formulario. Devuelve true si se guardó. */
   const saveDirect = async (p: AiProposal): Promise<boolean> => {
     if (p.kind === "checklist") await save("checklist", { list: p.list, text: p.title, day: p.list === "todo" ? p.day : null });
+    else if (p.kind === "expense") {
+      await save("expenses", {
+        title: p.title,
+        amount: p.amount,
+        currency: p.currency,
+        category: p.expense_category ?? "other",
+        spent_on: p.day ?? todayISO(),
+        paid_by: me.id,
+        shared: data.members.length > 1,
+        notes: p.notes,
+      });
+    }
     else if (p.kind === "note") await save("notes", { title: p.title, content: p.notes ?? "" });
     else if (p.kind === "activity") {
       // Ubica la dirección para que la actividad aparezca en el mapa
@@ -397,6 +432,11 @@ export function AssistantView() {
     if (p.kind === "place") {
       pendingMark.current = { msg, idx, p };
       placeEd.openNew({ name: p.title, category: p.category, address: p.address, notes: p.notes, destination_id: p.destination_id });
+      return;
+    }
+    if (p.kind === "expense" && review) {
+      pendingMark.current = { msg, idx, p };
+      expEd.openNew({ title: p.title, amount: p.amount ?? undefined, currency: p.currency ?? undefined, category: p.expense_category ?? "other", spent_on: p.day ?? todayISO(), notes: p.notes });
       return;
     }
     if (p.kind === "activity" && (review || !p.day)) {
@@ -447,6 +487,7 @@ export function AssistantView() {
     pendingMark.current = null;
     if (!pm) return;
     mark(pm.msg, pm.idx);
+    if (pm.p.kind === "expense") return; // los gastos no llevan archivos ni ruta
     const id = (row as { id?: number })?.id;
     if (!id) return;
     const type: EntityType = pm.p.kind === "place" ? "places" : "activities";
@@ -614,7 +655,7 @@ export function AssistantView() {
                             added={!!m.added?.includes(j)}
                             busy={adding === `${i}-${j}` || adding === `${i}-all`}
                             onAdd={() => addProposal(i, j, p)}
-                            onReview={p.kind === "activity" ? () => addProposal(i, j, p, true) : undefined}
+                            onReview={p.kind === "activity" || p.kind === "expense" ? () => addProposal(i, j, p, true) : undefined}
                           />
                         ))}
                       </div>
@@ -761,6 +802,7 @@ export function AssistantView() {
 
       <PlaceForm key={`aip${placeEd.key}`} open={placeEd.open} onClose={placeEd.close} item={placeEd.item} onSaved={onFormSaved} />
       <ActivityForm key={`aia${actEd.key}`} open={actEd.open} onClose={actEd.close} item={actEd.item} onSaved={onFormSaved} documentIds={reviewDocs} />
+      <ExpenseForm key={`aie${expEd.key}`} open={expEd.open} onClose={expEd.close} item={expEd.item} onSaved={onFormSaved} />
     </div>
   );
 }

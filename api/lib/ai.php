@@ -350,6 +350,10 @@ function ai_trip_context(int $tripId): string
     $spent = q_all('SELECT currency, SUM(amount) AS total, COUNT(*) AS n FROM expenses WHERE trip_id = ? GROUP BY currency', [$tripId]);
     if ($spent) {
         $L[] = "\nGASTOS REGISTRADOS: " . implode(', ', array_map(static fn ($s) => number_format((float) $s['total'], 2) . " {$s['currency']} ({$s['n']})", $spent));
+        // Los últimos, para no proponer un gasto que ya está registrado
+        foreach (q_all('SELECT title, amount, currency, spent_on FROM expenses WHERE trip_id = ? ORDER BY id DESC LIMIT 25', [$tripId]) as $e) {
+            $L[] = "- {$e['title']}: " . number_format((float) $e['amount'], 2, '.', '') . " {$e['currency']}" . ($e['spent_on'] ? " ({$e['spent_on']})" : '');
+        }
     }
 
     return implode("\n", $L);
