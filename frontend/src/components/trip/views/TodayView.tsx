@@ -12,6 +12,7 @@ import { addDays, datePart, fmtDate, fmtDayLong, fmtTime, fmtWeekday, parseUTC, 
 import { CATEGORIES, NOTE_COLORS } from "@/lib/theme";
 import { useCoverStyle } from "@/lib/covers";
 import { NearbyCard } from "../Geo";
+import { NearbyServiceButtons, useNearbyServices } from "../NearbyServices";
 import { activitiesOn, dayEvents, destinationOn, eventInfo, lodgingOn, nextFlight, nextTrain, tripDays } from "@/lib/trip";
 import { trainMode } from "@/lib/trains";
 import { TrainCard } from "../TrainBits";
@@ -489,6 +490,9 @@ export function TodayView() {
   const flightEd = useEditor<Flight>();
   const pack = useRepack();
   const events = useEventSheet();
+  // Durante el viaje: baños y dónde dejar la maleta, a un toque
+  const traveling = tripDays(data).includes(today);
+  const nearby = useNearbyServices(today);
 
   const spent = useMemo(() => {
     const byCur = new Map<string, number>();
@@ -506,6 +510,8 @@ export function TodayView() {
       <DocsAlertCard />
       <RepackBanner onRepack={pack.repack} busy={pack.busy} />
       <NearbyCard />
+      {traveling ? <NearbyServiceButtons onOpen={nearby.open} /> : null}
+      {nearby.element}
       <DayStrip />
       {tripDays(data).includes(today) || data.checklist.some((c) => c.day === today) ? <DayTasks day={today} overdue /> : null}
       <motion.div variants={listVariants} initial="hidden" animate="show" className="grid gap-5 lg:grid-cols-2">

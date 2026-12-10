@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUp, CalendarDays, Check, CheckCheck, ClipboardPaste, Compass, FileText, KeyRound, ListChecks, type LucideIcon, MapPin, MessageCircle, Paperclip, Pencil, Receipt, RotateCcw, Search, Sparkles, StickyNote, Ticket, UtensilsCrossed, X, IdCard } from "lucide-react";
+import { ArrowRight, ArrowUp, CalendarDays, Check, CheckCheck, ClipboardPaste, Compass, FileText, KeyRound, ListChecks, type LucideIcon, MapPin, MessageCircle, Paperclip, Pencil, Receipt, RotateCcw, Search, Sparkles, StickyNote, Ticket, Trash2, UtensilsCrossed, X, IdCard } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { AI_MODEL_LABEL, aiChat, useAiStatus, type AiChatMessage, type AiProposal } from "@/lib/ai";
@@ -40,6 +40,8 @@ const KIND: Record<AiProposal["kind"], { icon: LucideIcon; label: string }> = {
   attach: { icon: Ticket, label: "Boleto" },
   expense: { icon: Receipt, label: "Gasto" },
   document: { icon: IdCard, label: "Documento" },
+  update: { icon: Pencil, label: "Cambio" },
+  remove: { icon: Trash2, label: "Quitar" },
 };
 
 const MAX_FILES = 8;
@@ -47,7 +49,7 @@ const TARGET_LABEL: Record<string, string> = { activities: "actividad", flights:
 const DOC_CAT: Record<string, DocCategory> = { activities: "entry", places: "entry", flights: "flight", trains: "transport", passes: "transport", lodgings: "lodging", travel_docs: "id" };
 
 /** Se guarda con un toque (sin abrir formulario) */
-const direct = (p: AiProposal) => p.kind === "checklist" || p.kind === "note" || p.kind === "attach" || p.kind === "expense" || p.kind === "document" || (p.kind === "activity" && !!p.day);
+const direct = (p: AiProposal) => p.kind === "update" || p.kind === "remove" || p.kind === "checklist" || p.kind === "note" || p.kind === "attach" || p.kind === "expense" || p.kind === "document" || (p.kind === "activity" && !!p.day);
 
 interface Staged {
   id: string;
@@ -64,13 +66,13 @@ function nameForPasted(file: File, i: number): File {
   return new File([file], `Captura ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}${i ? ` (${i + 1})` : ""}.${ext}`, { type: file.type });
 }
 
-function storageKey(tripId: number) {
-  return `bt_ai_chat_${tripId}`;
+function storageKey(tripId: number, day?: string) {
+  return day ? `bt_ai_chat_${tripId}_${day}` : `bt_ai_chat_${tripId}`;
 }
 
-function loadHistory(tripId: number): AiChatMessage[] {
+function loadHistory(tripId: number, day?: string): AiChatMessage[] {
   try {
-    const raw = window.localStorage.getItem(storageKey(tripId));
+    const raw = window.localStorage.getItem(storageKey(tripId, day));
     return raw ? (JSON.parse(raw) as AiChatMessage[]) : [];
   } catch {
     return [];
@@ -109,6 +111,7 @@ function Proposal({ p, added, busy, onAdd, onReview }: { p: AiProposal; added: b
   // Documento: tipo, titular, número oculto y vencimiento
   const dk = p.kind === "document" ? (DOC_KINDS[p.doc_kind ?? "other"] ?? DOC_KINDS.other) : null;
   const holder = p.kind === "document" && p.passenger ? matchMember(data.members, p.passenger) : undefined;
+  if (p.kind === "update" || p.kind === "remove") return <ChangeCard p={p} added={added} busy={busy} onAdd={onAdd} onReview={onReview} canEdit={canEdit} />;
   if (dk) {
     return (
       <ProposalShell p={p} added={added} busy={busy} onAdd={onAdd} onReview={onReview} canEdit={canEdit} icon={<IconTile icon={dk.icon} color={dk.color} />}>
@@ -198,6 +201,92 @@ function Proposal({ p, added, busy, onAdd, onReview }: { p: AiProposal; added: b
   );
 }
 
+/** Lo que cambiaría en una actividad que ya existe */
+export function activityPatch(act: Activity, p: AiProposal): Record<string, unknown> {
+  const patch: Record<string, unknown> = {};
+  if (p.title && p.title.trim() !== act.title) patch.title = p.title.trim();
+  if (p.day && p.day !== act.day) patch.day = p.day;
+  if (p.start_time && p.start_time !== act.start_time?.slice(0, 5)) patch.start_time = p.start_time;
+  if (p.end_time && p.end_time !== act.end_time?.slice(0, 5)) patch.end_time = p.end_time;
+  if (p.notes && p.notes !== act.notes) patch.notes = p.notes;
+  if (p.route?.length) patch.route = serializeRoute({ from: "", steps: p.route });
+  return patch;
+}
+
+/** Propuesta de Claude para cambiar o quitar una actividad del itinerario */
+function ChangeCard({ p, added, busy, onAdd, onReview, canEdit }: { p: AiProposal; added: boolean; busy: boolean; onAdd: () => void; onReview?: () => void; canEdit: boolean }) {
+  const { data } = useTrip();
+  const act = data.activities.find((a) => a.id === p.target_id);
+  const removing = p.kind === "remove";
+  const shortDay = (d: string) => fmtDate(d, { weekday: "short", day: "numeric", month: "short" });
+  const time = (s?: string | null, e?: string | null) => (s ? fmtTime(s) + (e ? `–${fmtTime(e)}` : "") : "sin hora");
+  const changes: { label: string; from: string; to: string }[] = [];
+  if (act && !removing) {
+    if (p.title && p.title.trim() !== act.title) changes.push({ label: "Nombre", from: act.title, to: p.title });
+    if (p.day && p.day !== act.day) changes.push({ label: "Día", from: act.day ? shortDay(act.day) : "sin día", to: shortDay(p.day) });
+    const newStart = p.start_time && p.start_time !== act.start_time?.slice(0, 5);
+    const newEnd = p.end_time && p.end_time !== act.end_time?.slice(0, 5);
+    if (newStart || newEnd) changes.push({ label: "Hora", from: time(act.start_time, act.end_time), to: time(p.start_time ?? act.start_time, p.end_time ?? act.end_time) });
+  }
+  const steps = !removing ? (p.route ?? []) : [];
+  const nothing = !removing && act && !changes.length && !steps.length && !(p.notes && p.notes !== act.notes);
+  return (
+    <motion.div layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={cn("flex flex-wrap items-start gap-3 rounded-2xl p-3 ring-1", removing ? "bg-rose-50/60 ring-rose-100" : "bg-white ring-ink-900/5")}>
+      <IconTile icon={removing ? Trash2 : Pencil} color={removing ? "#e11d48" : "#7c3aed"} />
+      <div className="min-w-[10.5rem] flex-1">
+        <p className="text-[11px] font-bold uppercase tracking-wider text-ink-400">{removing ? "Quitar del itinerario" : "Cambiar actividad"}</p>
+        <p className={cn("text-sm font-bold leading-snug", removing ? "text-rose-800" : "text-ink-800")}>{act?.title ?? p.title}</p>
+        {act && !removing && act.day ? <p className="text-[11px] font-semibold text-ink-400">{[shortDay(act.day), time(act.start_time, act.end_time)].join(" · ")}</p> : null}
+        {changes.length ? (
+          <ul className="mt-1.5 flex flex-col gap-1">
+            {changes.map((c) => (
+              <li key={c.label} className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="w-12 shrink-0 font-bold text-ink-400">{c.label}</span>
+                <span className="text-ink-400 line-through decoration-ink-300">{c.from}</span>
+                <ArrowRight className="h-3 w-3 text-violet-500" />
+                <span className="font-bold text-violet-700">{c.to}</span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {steps.length ? (
+          <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-bold text-violet-700">
+            Cómo llegar:
+            {steps.slice(0, 5).map((s, n) => {
+              const Icon = STEP_MODES[s.mode].icon;
+              return <Icon key={n} className="h-3 w-3" />;
+            })}
+          </span>
+        ) : null}
+        {p.notes ? <p className="mt-1 line-clamp-2 text-xs text-ink-500">{p.notes}</p> : null}
+        {!act ? <p className="mt-1 text-[11px] font-bold text-ink-400">Esa actividad ya no está en el itinerario.</p> : nothing ? <p className="mt-1 text-[11px] font-bold text-ink-400">Ya está así.</p> : null}
+      </div>
+      {canEdit && act ? (
+        added ? (
+          <span className="ml-auto flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-700">
+            <Check className="h-3.5 w-3.5" /> {removing ? "Quitada" : "Aplicado"}
+          </span>
+        ) : (
+          <span className="ml-auto flex shrink-0 items-center gap-1">
+            {onReview && !removing ? (
+              <button onClick={onReview} disabled={busy} className="grid h-8 w-8 place-items-center rounded-full text-ink-400 transition hover:bg-sand-100 hover:text-ink-800" aria-label="Revisar antes de aplicar" title="Revisar antes de aplicar">
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+            <button
+              onClick={onAdd}
+              disabled={busy}
+              className={cn("rounded-full px-3 py-1.5 text-[11px] font-bold text-white transition disabled:opacity-60", removing ? "bg-rose-600 hover:bg-rose-700" : "bg-violet-600 hover:bg-violet-700")}
+            >
+              {busy ? "…" : removing ? "Quitar" : "Aplicar"}
+            </button>
+          </span>
+        )
+      ) : null}
+    </motion.div>
+  );
+}
+
 /** Marco de una propuesta (ícono, título, contenido y botones Guardar / Revisar) */
 function ProposalShell({
   p,
@@ -255,11 +344,15 @@ function ProposalShell({
   );
 }
 
-export function AssistantView() {
+/**
+ * Asistente con Claude. Con `day` es el chat del día (se abre flotando desde el itinerario):
+ * su propia conversación, sugerencias de ese día y Claude puede cambiar o quitar sus actividades.
+ */
+export function AssistantView({ day, embedded, onClose }: { day?: string; embedded?: boolean; onClose?: () => void } = {}) {
   const { data, me, save, canEdit, refresh, param } = useTrip();
   const toast = useToast();
   const { status, error: statusError } = useAiStatus(data.trip.id);
-  const [messages, setMessages] = useState<AiChatMessage[]>(() => loadHistory(data.trip.id));
+  const [messages, setMessages] = useState<AiChatMessage[]>(() => loadHistory(data.trip.id, day));
   const [text, setText] = useState("");
   const [loading, setLoading] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
@@ -304,7 +397,7 @@ export function AssistantView() {
     });
 
   // Llegó desde Compartir → BuchinTravel: deja listos los archivos y el texto
-  const sharedParam = param("shared");
+  const sharedParam = embedded ? null : param("shared");
   useEffect(() => {
     if (!sharedParam || !canEdit) return;
     let alive = true;
@@ -337,17 +430,31 @@ export function AssistantView() {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(storageKey(data.trip.id), JSON.stringify(messages.slice(-40)));
+      window.localStorage.setItem(storageKey(data.trip.id, day), JSON.stringify(messages.slice(-40)));
     } catch {
       /* sin espacio: no pasa nada */
     }
-  }, [messages, data.trip.id]);
+  }, [messages, data.trip.id, day]);
 
   useEffect(() => {
     if (messages.length || loading) endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages.length, loading]);
 
   const suggestions = useMemo(() => {
+    if (day) {
+      // Chat del día: lo más útil para ese día concreto
+      const hotel = lodgingOn(data, day);
+      const acts = data.activities.filter((a) => a.day === day);
+      const list = [
+        acts.length > 1 ? "Reorganiza mi día para movernos menos" : "Arma un plan para este día",
+        acts.length ? "¿Cómo llego a cada actividad?" : hotel ? `¿Qué hay cerca de ${hotel.name}?` : "¿Qué puedo hacer este día?",
+        "¿Dónde dejo la maleta este día?",
+        "Baños públicos cerca de mis actividades",
+        acts.length ? "Recórrelo todo una hora más tarde" : "Recomiéndame dónde comer",
+        "¿Dónde comemos cerca?",
+      ];
+      return canEdit ? list : list.filter((s) => !s.startsWith("Reorganiza") && !s.startsWith("Recórrelo"));
+    }
     const today = todayISO();
     const phase = tripPhase(data.trip.start_date, data.trip.end_date, today);
     const dest = destinationOn(data, today) ?? data.destinations[0];
@@ -364,7 +471,7 @@ export function AssistantView() {
     // Número par para que la cuadrícula quede pareja
     if (canEdit) list.splice(4, 1, "¿Cómo llego a mis actividades de mañana desde el hotel?");
     return list;
-  }, [data, canEdit]);
+  }, [data, canEdit, day]);
 
   const send = async (content: string, files: File[] = []) => {
     const q = content.trim();
@@ -394,7 +501,7 @@ export function AssistantView() {
     setMessages(next);
     setPhase(readable.length ? (readable.length > 1 ? `Claude está leyendo tus ${readable.length} archivos…` : "Claude está leyendo tu archivo…") : null);
     try {
-      const r = await aiChat(data.trip.id, next, readable.map((d) => d.id));
+      const r = await aiChat(data.trip.id, next, readable.map((d) => d.id), { focusDay: day });
       const bookings = r.flights?.length || r.trains?.length || r.lodgings?.length || r.expenses?.length ? { flights: r.flights ?? [], trains: r.trains ?? [], lodgings: r.lodgings ?? [], expenses: r.expenses ?? [], document_ids: r.document_ids } : undefined;
       setMessages((m) => [...m, { role: "assistant", content: r.reply, proposals: r.proposals, bookings, added: [] }]);
     } catch (e) {
@@ -414,7 +521,7 @@ export function AssistantView() {
     setLoading(true);
     try {
       const ids = (last.attachments ?? []).filter((a) => AI_READABLE.includes(a.mime)).map((a) => a.id);
-      const r = await aiChat(data.trip.id, next, ids);
+      const r = await aiChat(data.trip.id, next, ids, { focusDay: day });
       const bookings = r.flights?.length || r.trains?.length || r.lodgings?.length || r.expenses?.length ? { flights: r.flights ?? [], trains: r.trains ?? [], lodgings: r.lodgings ?? [], expenses: r.expenses ?? [], document_ids: r.document_ids } : undefined;
       setMessages((m) => [...m, { role: "assistant", content: r.reply, proposals: r.proposals, bookings, added: [] }]);
     } catch (e) {
@@ -477,7 +584,15 @@ export function AssistantView() {
         notes: p.notes,
       });
     }
-    else if (p.kind === "note") await save("notes", { title: p.title, content: p.notes ?? "" });
+    else if (p.kind === "update" || p.kind === "remove") {
+      const act = data.activities.find((a) => a.id === p.target_id);
+      if (!act) return false;
+      if (p.kind === "remove") await api(`resource.php?type=activities&id=${act.id}`, { method: "DELETE" });
+      else {
+        const patch = activityPatch(act, p);
+        if (Object.keys(patch).length) await api(`resource.php?type=activities&id=${act.id}`, { method: "PUT", body: patch });
+      }
+    } else if (p.kind === "note") await save("notes", { title: p.title, content: p.notes ?? "" });
     else if (p.kind === "activity") {
       // Ubica la dirección para que la actividad aparezca en el mapa
       const d = p.day ? destinationOn(data, p.day) : undefined;
@@ -532,6 +647,15 @@ export function AssistantView() {
       docEd.openNew({ kind: p.doc_kind ?? "other", member_id: who?.id ?? null, title: p.title, number: p.doc_number ?? null, issuer: p.address, expires_on: p.day, phone: docPhones({ phone: null, notes: p.notes })[0] ?? null, notes: p.notes });
       return;
     }
+    if (p.kind === "update" && review) {
+      const act = data.activities.find((a) => a.id === p.target_id);
+      if (act) {
+        pendingMark.current = { msg, idx, p };
+        setReviewDocs([]);
+        actEd.openEdit({ ...act, ...(activityPatch(act, p) as Partial<Activity>), route: act.route });
+        return;
+      }
+    }
     if (p.kind === "expense" && review) {
       pendingMark.current = { msg, idx, p };
       expEd.openNew({ title: p.title, amount: p.amount ?? undefined, currency: p.currency ?? undefined, category: p.expense_category ?? "other", spent_on: p.day ?? todayISO(), notes: p.notes });
@@ -549,7 +673,7 @@ export function AssistantView() {
         mark(msg, idx);
         await refresh();
         toast.success(
-          p.kind === "checklist" ? "Pendiente agregado" : p.kind === "note" ? "Nota guardada" : p.kind === "activity" ? `Agregado al itinerario · ${fmtDate(p.day!, { weekday: "short", day: "numeric", month: "short" })}` : "Archivo guardado"
+          p.kind === "update" ? "Cambio aplicado" : p.kind === "remove" ? "Quitada del itinerario" : p.kind === "checklist" ? "Pendiente agregado" : p.kind === "note" ? "Nota guardada" : p.kind === "activity" ? `Agregado al itinerario · ${fmtDate(p.day!, { weekday: "short", day: "numeric", month: "short" })}` : "Archivo guardado"
         );
       }
     } catch (e) {
@@ -640,7 +764,28 @@ export function AssistantView() {
   }
 
   return (
-    <div className="flex min-h-[calc(100dvh-10rem)] flex-col">
+    <div className={embedded ? "flex h-full min-h-0 flex-col" : "flex min-h-[calc(100dvh-10rem)] flex-col"}>
+      {embedded ? (
+        <div className="flex shrink-0 items-center gap-3 border-b border-ink-900/5 px-4 pb-3 pt-4">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-[linear-gradient(135deg,#ff7a55,#c026d3)] text-white shadow-soft">
+            <Sparkles className="h-5 w-5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-display text-lg font-bold leading-tight text-ink-900">{day ? `Tu ${fmtDate(day, { weekday: "long", day: "numeric", month: "short" })}` : "Asistente"}</p>
+            <p className="truncate text-xs text-ink-400">{canEdit ? "Pregunta o pide cambios: Claude ajusta tu día" : "Pregunta lo que quieras de este día"}</p>
+          </div>
+          {messages.length ? (
+            <button onClick={() => setMessages([])} className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-400 transition hover:bg-sand-100 hover:text-ink-800" aria-label="Nueva conversación" title="Nueva conversación">
+              <RotateCcw className="h-4 w-4" />
+            </button>
+          ) : null}
+          {onClose ? (
+            <button onClick={onClose} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-sand-100 text-ink-500 transition hover:bg-sand-200 hover:text-ink-900" aria-label="Cerrar">
+              <X className="h-4.5 w-4.5" />
+            </button>
+          ) : null}
+        </div>
+      ) : (
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold sm:text-3xl">
@@ -660,18 +805,23 @@ export function AssistantView() {
           </Button>
         ) : null}
       </div>
+      )}
 
       {statusError ? <p className="mb-3 rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{statusError}</p> : null}
 
-      <div className="flex flex-1 flex-col gap-4 pb-4">
+      <div className={embedded ? "flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-3 pb-4 pt-4" : "flex flex-1 flex-col gap-4 pb-4"}>
         {!messages.length ? (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex flex-1 flex-col items-center justify-center py-8 text-center">
-            <motion.div animate={{ y: [0, -8, 0] }} transition={{ duration: 3, repeat: Infinity }} className="grid h-20 w-20 place-items-center rounded-3xl bg-[linear-gradient(135deg,#ff7a55,#c026d3)] text-white shadow-lift">
-              <Compass className="h-10 w-10" strokeWidth={1.8} />
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className={cn("flex flex-1 flex-col items-center justify-center text-center", embedded ? "py-2" : "py-8")}>
+            <motion.div animate={{ y: [0, -8, 0] }} transition={{ duration: 3, repeat: Infinity }} className={cn("grid place-items-center rounded-3xl bg-[linear-gradient(135deg,#ff7a55,#c026d3)] text-white shadow-lift", embedded ? "h-14 w-14" : "h-20 w-20")}>
+              <Compass className={embedded ? "h-7 w-7" : "h-10 w-10"} strokeWidth={1.8} />
             </motion.div>
-            <h2 className="mt-4 text-xl font-bold">¿En qué te ayudo, {firstName(me.name)}?</h2>
-            <p className="mt-1 max-w-sm text-sm text-ink-400">Pregunta por restaurantes, planes o cómo llegar. También puedes adjuntar tus entradas y boletos y decirle en qué día van.</p>
-            <div className="mt-6 grid w-full max-w-2xl gap-2 sm:grid-cols-2">
+            <h2 className={cn("font-bold", embedded ? "mt-3 text-lg" : "mt-4 text-xl")}>{day ? `¿Cómo te ayudo con este día, ${firstName(me.name)}?` : `¿En qué te ayudo, ${firstName(me.name)}?`}</h2>
+            <p className="mt-1 max-w-sm text-sm text-ink-400">
+              {day
+                ? "Pídele que mueva horarios, reorganice el día, te diga cómo llegar o dónde dejar la maleta. Tú apruebas cada cambio."
+                : "Pregunta por restaurantes, planes o cómo llegar. También puedes adjuntar tus entradas y boletos y decirle en qué día van."}
+            </p>
+            <div className={cn("grid w-full max-w-2xl gap-2", embedded ? "mt-4" : "mt-6 sm:grid-cols-2")}>
               {suggestions.map((s, i) => (
                 <motion.button
                   key={s}
@@ -753,7 +903,7 @@ export function AssistantView() {
                             added={!!m.added?.includes(j)}
                             busy={adding === `${i}-${j}` || adding === `${i}-all`}
                             onAdd={() => addProposal(i, j, p)}
-                            onReview={p.kind === "activity" || p.kind === "expense" || p.kind === "document" ? () => addProposal(i, j, p, true) : undefined}
+                            onReview={p.kind === "activity" || p.kind === "update" || p.kind === "expense" || p.kind === "document" ? () => addProposal(i, j, p, true) : undefined}
                           />
                         ))}
                       </div>
@@ -783,7 +933,7 @@ export function AssistantView() {
             ) : null}
           </AnimatePresence>
         )}
-        <div ref={endRef} className="scroll-mb-44" />
+        <div ref={endRef} className={embedded ? "" : "scroll-mb-44"} />
       </div>
 
       {/* Caja de texto */}
@@ -804,7 +954,11 @@ export function AssistantView() {
           setDragging(false);
           addFiles(Array.from(e.dataTransfer.files));
         }}
-        className="sticky bottom-[4.25rem] z-20 -mx-4 mt-auto bg-gradient-to-t from-sand-100 from-75% to-transparent px-4 pb-3 pt-6 sm:mx-0 sm:px-0 lg:bottom-0 lg:pb-6"
+        className={
+          embedded
+            ? "z-20 shrink-0 border-t border-ink-900/5 bg-sand-50 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2"
+            : "sticky bottom-[4.25rem] z-20 -mx-4 mt-auto bg-gradient-to-t from-sand-100 from-75% to-transparent px-4 pb-3 pt-6 sm:mx-0 sm:px-0 lg:bottom-0 lg:pb-6"
+        }
       >
         <AnimatePresence>
           {staged.length ? (
@@ -886,14 +1040,14 @@ export function AssistantView() {
             }}
             rows={1}
             maxLength={6000}
-            placeholder={staged.length ? "¿Qué hago con esto?" : canEdit ? "Escribe o adjunta…" : "Pregunta sobre tu viaje…"}
+            placeholder={staged.length ? "¿Qué hago con esto?" : day ? (canEdit ? "Ej. mueve el museo a las 4" : "Pregunta sobre este día…") : canEdit ? "Escribe o adjunta…" : "Pregunta sobre tu viaje…"}
             className="max-h-40 min-h-[44px] min-w-0 flex-1 resize-none bg-transparent py-2.5 text-[15px] text-ink-900 outline-none placeholder:truncate placeholder:text-ink-300"
           />
           <Button type="submit" size="icon" className="h-11 w-11 shrink-0 rounded-2xl" disabled={(!text.trim() && !staged.length) || loading || !status} aria-label="Enviar">
             {loading ? <Spinner className="h-4.5 w-4.5" /> : <ArrowUp className="h-5 w-5" />}
           </Button>
         </div>
-        <p className="mt-1.5 hidden text-center text-[11px] text-ink-300 sm:block">
+        <p className={cn("mt-1.5 hidden text-center text-[11px] text-ink-300", !embedded && "sm:block")}>
           {canEdit ? "Adjunta, arrastra o pega (Ctrl+V) entradas y boletos · " : ""}Claude puede equivocarse; confirma horarios y precios importantes.
         </p>
       </form>

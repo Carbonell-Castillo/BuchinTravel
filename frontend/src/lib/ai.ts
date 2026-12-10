@@ -14,7 +14,7 @@ export interface AiStatus {
 }
 
 export interface AiProposal {
-  kind: "place" | "activity" | "checklist" | "note" | "attach" | "expense" | "document";
+  kind: "place" | "activity" | "checklist" | "note" | "attach" | "expense" | "document" | "update" | "remove";
   title: string;
   category: Category;
   day: string | null;
@@ -151,7 +151,7 @@ export interface AiPlaceInfo {
 
 export const AI_MODEL_LABEL = "Claude Sonnet";
 
-export function aiChat(tripId: number, messages: AiChatMessage[], documentIds: number[] = []) {
+export function aiChat(tripId: number, messages: AiChatMessage[], documentIds: number[] = [], opts: { focusDay?: string } = {}) {
   return api<{ reply: string; proposals: AiProposal[] } & Partial<AiBookings>>("ai.php?action=chat", {
     method: "POST",
     body: {
@@ -166,6 +166,8 @@ export function aiChat(tripId: number, messages: AiChatMessage[], documentIds: n
 ` : "") + (m.content || (m.attachments?.length ? "Guarda esto en el viaje." : "")),
         })),
       document_ids: documentIds,
+      // Chat del día (desde el itinerario)
+      ...(opts.focusDay ? { focus_day: opts.focusDay } : {}),
     },
   });
 }

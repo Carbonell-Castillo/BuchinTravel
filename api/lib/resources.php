@@ -6,7 +6,7 @@
  */
 declare(strict_types=1);
 
-$PLACE_CATEGORIES    = ['food', 'cafe', 'bar', 'sight', 'museum', 'nature', 'shopping', 'tour', 'transport', 'other'];
+$PLACE_CATEGORIES    = ['food', 'cafe', 'bar', 'sight', 'museum', 'nature', 'shopping', 'tour', 'transport', 'luggage', 'restroom', 'other'];
 if (!defined('CHECKLIST_LISTS')) {
     define('CHECKLIST_LISTS', ['departure', 'packing', 'todo']);
 }

@@ -4,7 +4,7 @@ import "leaflet/dist/leaflet.css";
 import L from "leaflet";
 import { useEffect, useMemo, useRef } from "react";
 import { Circle, CircleMarker, MapContainer, Marker, Polyline, Popup, TileLayer, useMap, useMapEvents } from "react-leaflet";
-import { ArrowUpRight, MapPin, type LucideIcon } from "lucide-react";
+import { ArrowUpRight, LocateFixed, MapPin, Scan, type LucideIcon } from "lucide-react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { MapMarker } from "./types";
@@ -39,17 +39,51 @@ function pinIcon(m: Pick<MapMarker, "icon" | "color" | "num">, active = false) {
   });
 }
 
+/** Encuadra todos los puntos (o centra en el único que haya) */
+function fitAll(map: L.Map, markers: MapMarker[], extra?: [number, number][]) {
+  const pts: [number, number][] = [...markers.map((m) => [m.lat, m.lng] as [number, number]), ...(extra ?? [])];
+  if (pts.length === 0) return;
+  if (pts.length === 1) map.setView(pts[0], 14, { animate: true });
+  else map.fitBounds(L.latLngBounds(pts), { padding: [48, 48], maxZoom: 15, animate: true });
+}
+
 function FitBounds({ markers, extra }: { markers: MapMarker[]; extra?: [number, number][] }) {
   const map = useMap();
   const key = markers.map((m) => `${m.id}:${m.lat}:${m.lng}`).join("|");
   useEffect(() => {
-    const pts: [number, number][] = [...markers.map((m) => [m.lat, m.lng] as [number, number]), ...(extra ?? [])];
-    if (pts.length === 0) return;
-    if (pts.length === 1) map.setView(pts[0], 14, { animate: true });
-    else map.fitBounds(L.latLngBounds(pts), { padding: [48, 48], maxZoom: 15, animate: true });
+    fitAll(map, markers, extra);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, map]);
   return null;
+}
+
+/** Botones sobre el mapa: "Centrar" (vuelve a encuadrar todo) y, si se pide, "Mi ubicación" */
+function MapButtons({ markers, extra, me, showMe, className }: { markers: MapMarker[]; extra?: [number, number][]; me?: MeOnMap | null; showMe: boolean; className: string }) {
+  const map = useMap();
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Que tocar los botones no arrastre ni haga zoom en el mapa
+    if (box.current) {
+      L.DomEvent.disableClickPropagation(box.current);
+      L.DomEvent.disableScrollPropagation(box.current);
+    }
+  }, []);
+  if (!markers.length && !(extra?.length) && !(showMe && me)) return null;
+  const btn = "grid h-10 w-10 place-items-center rounded-2xl bg-white text-ink-700 shadow-soft ring-1 ring-ink-900/10 transition hover:bg-sand-50 hover:text-brand-600 active:scale-95";
+  return (
+    <div ref={box} className={`absolute z-[500] flex flex-col gap-2 ${className}`}>
+      {showMe && me ? (
+        <button type="button" className={btn} onClick={() => map.flyTo([me.lat, me.lng], Math.max(map.getZoom(), 16), { duration: 0.8 })} aria-label="Ir a mi ubicación" title="Mi ubicación">
+          <LocateFixed className="h-4.5 w-4.5" />
+        </button>
+      ) : null}
+      {markers.length || extra?.length ? (
+        <button type="button" className={btn} onClick={() => fitAll(map, markers, extra)} aria-label="Centrar el mapa" title="Centrar el mapa">
+          <Scan className="h-4.5 w-4.5" />
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 /** Recalcula el tamaño cuando el contenedor cambia (tabs, paneles) */
@@ -103,6 +137,7 @@ export function TripMap({
   className,
   me,
   locateTrigger,
+  buttonsClassName = "bottom-24 right-2.5",
 }: {
   markers: MapMarker[];
   route?: [number, number][];
@@ -112,6 +147,8 @@ export function TripMap({
   /** Mi ubicación (punto azul) */
   me?: MeOnMap | null;
   locateTrigger?: number;
+  /** Dónde van los botones "Centrar" / "Mi ubicación" (encima del zoom, por defecto) */
+  buttonsClassName?: string;
 }) {
   const refs = useRef<Record<string, L.Marker | null>>({});
   const center: [number, number] = markers.length ? [markers[0].lat, markers[0].lng] : [20, 0];
@@ -124,6 +161,8 @@ export function TripMap({
         <FitBounds markers={markers} extra={route} />
         <FocusMarker focusId={focusId} markers={markers} refs={refs} />
         <FlyToMe me={me} trigger={locateTrigger} />
+        {/* Si la pantalla ya tiene su propio botón de ubicación (locateTrigger), aquí solo va "Centrar" */}
+        <MapButtons markers={markers} extra={route} me={me} showMe={locateTrigger === undefined} className={buttonsClassName} />
         {me ? (
           <>
             {me.accuracy < 1500 ? <Circle center={[me.lat, me.lng]} radius={me.accuracy} pathOptions={{ color: "#0ea5e9", weight: 1, opacity: 0.4, fillColor: "#0ea5e9", fillOpacity: 0.1 }} /> : null}

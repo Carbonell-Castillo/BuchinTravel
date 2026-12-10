@@ -25,6 +25,8 @@ import { ActivityForm } from "../forms";
 import { useEditor } from "../useEditor";
 import { useTrip } from "../TripContext";
 import { DayTasks } from "../DayTasks";
+import { DayChat } from "../DayChat";
+import { NearbyServiceButtons, useNearbyServices } from "../NearbyServices";
 
 function DayStatus({ day }: { day: string }) {
   const today = todayISO();
@@ -196,7 +198,7 @@ function DayDetail({ day, index, onAdd, onEdit, onEvent }: { day: string; index:
   const route = acts.map((a) => activityCoords(data, a)).filter(Boolean).map((c) => [c!.lat, c!.lng] as [number, number]);
 
   // Ideas: lugares guardados en este destino que aún no están en el itinerario
-  const ideas = data.places.filter((p) => !p.visited && !data.activities.some((a) => a.place_id === p.id) && (!dest || !p.destination_id || p.destination_id === dest.id)).slice(0, 6);
+  const ideas = data.places.filter((p) => p.category !== "restroom" && p.category !== "luggage" && !p.visited && !data.activities.some((a) => a.place_id === p.id) && (!dest || !p.destination_id || p.destination_id === dest.id)).slice(0, 6);
 
   const quickAdd = async (placeId: number) => {
     const p = data.places.find((x) => x.id === placeId)!;
@@ -421,6 +423,36 @@ export function ItineraryView() {
   const day = days[idx];
 
   return (
+    <ItineraryBody day={day} idx={idx} days={days} view={view} today={today} setSelected={setSelected} ed={ed} detail={detail} events={events} />
+  );
+}
+
+/** Cuerpo del itinerario (separado para poder usar hooks que dependen del día elegido) */
+function ItineraryBody({
+  day,
+  idx,
+  days,
+  view,
+  today,
+  setSelected,
+  ed,
+  detail,
+  events,
+}: {
+  day: string;
+  idx: number;
+  days: string[];
+  view: "all" | "day";
+  today: string;
+  setSelected: (d: string) => void;
+  ed: ReturnType<typeof useEditor<Activity>>;
+  detail: ReturnType<typeof useActivityDetail>;
+  events: ReturnType<typeof useEventSheet>;
+}) {
+  const { data, canEdit, go } = useTrip();
+  const nearby = useNearbyServices(day);
+
+  return (
     <div>
       <SectionHeader
         title="Itinerario"
@@ -479,6 +511,7 @@ export function ItineraryView() {
               );
             })}
           </div>
+          <NearbyServiceButtons onOpen={nearby.open} className="mb-4" />
           <AnimatePresence mode="wait">
             <motion.div key={day} initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: 0.2 }}>
               <DayDetail day={day} index={idx} onAdd={ed.openNew} onEdit={detail.openDetail} onEvent={events.openEvent} />
@@ -501,6 +534,8 @@ export function ItineraryView() {
       <ActivityForm key={ed.key} open={ed.open} onClose={ed.close} item={ed.item} />
       {detail.element}
       {events.element}
+      {nearby.element}
+      <DayChat day={day} />
     </div>
   );
 }

@@ -21,7 +21,7 @@ $uid = (int) $user['id'];
 $action = (string) ($_GET['action'] ?? '');
 $method = request_method();
 
-const AI_CATEGORIES = ['food', 'cafe', 'bar', 'sight', 'museum', 'nature', 'shopping', 'tour', 'transport', 'other'];
+const AI_CATEGORIES = ['food', 'cafe', 'bar', 'sight', 'museum', 'nature', 'shopping', 'tour', 'transport', 'luggage', 'restroom', 'other'];
 
 function valid_date(?string $s): ?string
 {
@@ -439,6 +439,8 @@ Propuestas:
 - kind "place": lugar para guardar. "activity": algo para un día concreto del itinerario (day en YYYY-MM-DD dentro de las fechas del viaje; start_time y end_time HH:MM si aplica). "checklist": pendiente o cosa para la maleta (list "todo" o "packing"); si es algo que hay que hacer un día concreto del viaje (comprar la tarjeta de transporte al llegar, recoger entradas, hacer check-in en línea), pon ese day. "note": información útil para guardar (title + notes). "attach": guardar archivos adjuntos en algo que YA existe (target = "tipo#id" con el #id de los datos). "expense": un gasto pagado (title = concepto, amount = número sin símbolo, currency = código ISO, expense_category, day = fecha de pago si se conoce). "document": un documento importante de una persona (pasaporte, visa/ETA, identificación, seguro de viaje, licencia, vacunas): doc_kind, doc_number, passenger = nombre del titular (vacío si es de todos, p. ej. un seguro familiar), address = país emisor o aseguradora, day = fecha de vencimiento, notes = empieza con "Asistencia: " y los teléfonos de asistencia o emergencia con código de país (el principal primero), luego lo útil (cobertura, correo, WhatsApp), files = archivos del documento.
 - Usa cadena vacía, 0 o lista vacía en los campos que no apliquen. En destination_city pon la ciudad del destino registrado al que pertenece, si aplica.
 - route (en "activity", o en "attach" a una actividad existente): si el usuario pide cómo llegar, o la actividad está lejos o requiere transbordos, arma los pasos para llegar desde el hospedaje de ese día (o desde donde indique el usuario): un paso por tramo (caminar, metro, tren, bus, taxi…), con línea/dirección, estación de bajada/salida y minutos aproximados. Máximo 8 pasos. Si no aplica, lista vacía.
+- Cambiar el itinerario: para mover, cambiar la hora o el día, renombrar o agregar notas a una actividad que YA existe usa "update" con target "activities#id" y pon el estado FINAL: title (el mismo si no cambia), day, start_time, end_time y notes (vacío = no cambia), y route si cambian los pasos para llegar. Para quitarla del itinerario usa "remove" con ese target (title = su nombre, notes = por qué). Si piden reorganizar el día, propone un "update" por cada actividad que cambie (sin empalmes y dejando tiempo para trasladarse) y explica el nuevo orden en reply.
+- Lugares de servicio: "luggage" = dónde dejar o guardar la maleta (consignas, lockers de estación, servicios de guardado, el hotel antes del check-in o después del check-out); "restroom" = baños públicos. Si preguntan por eso, recomienda opciones concretas como "place" con esa categoría y address, y aclara que la app tiene "Baños cerca" y "Guardar maleta" para buscarlos en el mapa en el momento.
 - Si la pregunta no amerita propuestas, deja "proposals" vacío.
 
 Archivos adjuntos (cuando el mensaje trae "Archivo N"):
@@ -457,10 +459,18 @@ TXT,
             'cacheControl' => ['type' => 'ephemeral'],
         ],
     ];
+    // Chat del día (desde el itinerario): todo gira alrededor de ese día
+    $focusDay = valid_date($b['focus_day'] ?? null);
+    if ($focusDay) {
+        $system[] = [
+            'type' => 'text',
+            'text' => "CHAT DEL DÍA {$focusDay}: el usuario abrió este chat desde el itinerario de ese día. Salvo que diga otra cosa, \"hoy\", \"el día\" o \"mi día\" se refieren a {$focusDay}: usa ese day en las propuestas, revisa sus actividades (#id), traslados, vuelos/trenes y hospedaje de esa noche, y cuando pida cambios propone \"update\"/\"remove\" sobre esas actividades. Respuestas breves: es un chat rápido en el celular.",
+        ];
+    }
 
     $sc = ai_booking_schemas();
     $proposalSchema = ai_obj([
-        'kind'             => ['type' => 'string', 'enum' => ['place', 'activity', 'checklist', 'note', 'attach', 'expense', 'document']],
+        'kind'             => ['type' => 'string', 'enum' => ['place', 'activity', 'checklist', 'note', 'attach', 'expense', 'document', 'update', 'remove']],
         'title'            => ['type' => 'string', 'description' => 'Nombre del lugar, actividad, pendiente o título de la nota (en attach: qué se guarda)'],
         'category'         => ['type' => 'string', 'enum' => AI_CATEGORIES],
         'day'              => ['type' => 'string', 'description' => 'YYYY-MM-DD o vacío'],
@@ -471,7 +481,7 @@ TXT,
         'list'             => ['type' => 'string', 'enum' => ['todo', 'packing']],
         'destination_city' => ['type' => 'string'],
         'files'            => ['type' => 'array', 'items' => ['type' => 'integer'], 'description' => 'Números de los archivos adjuntos que pertenecen a esto'],
-        'target'           => ['type' => 'string', 'description' => 'Solo attach: tipo#id del registro existente, p. ej. "activities#12", "trains#3", "flights#5", "lodgings#2" o "places#8"; vacío si no aplica'],
+        'target'           => ['type' => 'string', 'description' => 'Solo attach, update o remove: tipo#id del registro existente, p. ej. "activities#12", "trains#3", "flights#5", "lodgings#2" o "places#8"; vacío si no aplica'],
         'passenger'        => ['type' => 'string', 'description' => 'Nombre de la persona del boleto (attach a vuelo/tren) o vacío'],
         'seat'             => ['type' => 'string'],
         'car'              => ['type' => 'string'],
@@ -515,7 +525,7 @@ TXT,
         if (!is_array($p) || trim((string) ($p['title'] ?? '')) === '') {
             continue;
         }
-        $kind = in_array($p['kind'] ?? '', ['place', 'activity', 'checklist', 'note', 'attach', 'expense', 'document'], true) ? $p['kind'] : 'note';
+        $kind = in_array($p['kind'] ?? '', ['place', 'activity', 'checklist', 'note', 'attach', 'expense', 'document', 'update', 'remove'], true) ? $p['kind'] : 'note';
         $amount = str_replace([',', ' '], '', trim((string) ($p['amount'] ?? '')));
         $currency = strtoupper(trim((string) ($p['currency'] ?? '')));
         if ($kind === 'expense' && (!is_numeric($amount) || (float) $amount <= 0 || !preg_match('/^[A-Z]{3}$/', $currency))) {
@@ -542,6 +552,9 @@ TXT,
         if ($kind === 'attach' && (!$targetType || !$files)) {
             continue; // un "attach" sin destino válido o sin archivos no sirve
         }
+        if (($kind === 'update' || $kind === 'remove') && $targetType !== 'activities') {
+            continue; // solo se editan o quitan actividades del itinerario
+        }
         $proposals[] = [
             'kind'           => $kind,
             'title'          => mb_substr(trim((string) $p['title']), 0, 160),
@@ -559,7 +572,7 @@ TXT,
             'passenger'      => mb_substr(trim((string) ($p['passenger'] ?? '')), 0, 80) ?: null,
             'seat'           => mb_strtoupper(mb_substr(trim((string) ($p['seat'] ?? '')), 0, 20)) ?: null,
             'car'            => mb_substr(trim((string) ($p['car'] ?? '')), 0, 20) ?: null,
-            'route'          => $kind === 'activity' || $targetType === 'activities' ? ai_clean_steps($p['route'] ?? []) : [],
+            'route'          => ($kind === 'activity' || $targetType === 'activities') && $kind !== 'remove' ? ai_clean_steps($p['route'] ?? []) : [],
             'amount'         => $kind === 'expense' ? round((float) $amount, 2) : null,
             'currency'       => $kind === 'expense' ? $currency : null,
             'doc_kind'       => $kind === 'document' ? (in_array($p['doc_kind'] ?? '', ['passport', 'visa', 'id_card', 'insurance', 'license', 'vaccine', 'other'], true) ? $p['doc_kind'] : 'other') : null,

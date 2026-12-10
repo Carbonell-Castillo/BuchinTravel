@@ -312,7 +312,7 @@ function ai_trip_context(int $tripId): string
             $day = $a['day'];
             $L[] = "{$day}:";
         }
-        $L[] = "  #{$a['id']} - " . ($a['start_time'] ? substr($a['start_time'], 0, 5) : 'sin hora') . " {$a['title']}"
+        $L[] = "  #{$a['id']} - " . ($a['start_time'] ? substr($a['start_time'], 0, 5) . ($a['end_time'] ? '–' . substr($a['end_time'], 0, 5) : '') : 'sin hora') . " [{$a['category']}] {$a['title']}"
             . ($a['place_name'] && $a['place_name'] !== $a['title'] ? " @ {$a['place_name']}" : '')
             . ($a['done'] ? ' (hecho)' : '') . ($a['notes'] ? " · {$a['notes']}" : '');
     }

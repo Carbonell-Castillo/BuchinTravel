@@ -1,5 +1,7 @@
 import {
   BedDouble,
+  Luggage,
+  Toilet,
   Coffee,
   Palette,
   IdCard,
@@ -62,10 +64,12 @@ export const CATEGORIES: Record<Category, { label: string; icon: LucideIcon; col
   shopping: { label: "Compras", icon: ShoppingBag, color: "#db2777", soft: "bg-pink-50 text-pink-700" },
   tour: { label: "Tour / entrada", icon: Ticket, color: "#0d9488", soft: "bg-teal-50 text-teal-700" },
   transport: { label: "Transporte", icon: TrainFront, color: "#475569", soft: "bg-slate-100 text-slate-700" },
+  luggage: { label: "Guardar maleta", icon: Luggage, color: "#b45309", soft: "bg-amber-50 text-amber-800" },
+  restroom: { label: "Baño", icon: Toilet, color: "#0891b2", soft: "bg-cyan-50 text-cyan-700" },
   other: { label: "Otro", icon: MapPin, color: "#64748b", soft: "bg-slate-100 text-slate-700" },
 };
 
-export const PLACE_CATEGORY_ORDER: Category[] = ["food", "cafe", "bar", "sight", "museum", "nature", "shopping", "tour", "transport", "other"];
+export const PLACE_CATEGORY_ORDER: Category[] = ["food", "cafe", "bar", "sight", "museum", "nature", "shopping", "tour", "transport", "luggage", "restroom", "other"];
 
 export const DOC_CATEGORIES: Record<DocCategory, { label: string; icon: LucideIcon }> = {
   flight: { label: "Vuelo", icon: Plane },

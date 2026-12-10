@@ -175,7 +175,7 @@ export function MapView() {
 
       {/* Mapa */}
       <div className="relative order-1 h-[58dvh] lg:order-2 lg:h-dvh lg:flex-1">
-        <TripMap markers={markers} route={route} focusId={focus} onSelect={setFocus} className="h-full w-full" me={geo.pos} locateTrigger={locate} />
+        <TripMap markers={markers} route={route} focusId={focus} onSelect={setFocus} className="h-full w-full" me={geo.pos} locateTrigger={locate} buttonsClassName="bottom-[9.5rem] right-2.5" />
         <button
           onClick={() => {
             if (geo.status === "off") geo.setEnabled(true);

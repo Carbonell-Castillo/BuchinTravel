@@ -122,6 +122,8 @@ export type Category =
   | "shopping"
   | "tour"
   | "transport"
+  | "luggage"
+  | "restroom"
   | "other";
 
 export interface Place extends Row {
