@@ -560,9 +560,27 @@ export function LodgingForm({ open, onClose, item, onSaved }: FormProps<Lodging>
 
 /* ------------------------------- Lugar ------------------------------- */
 
+/** Etiquetas rápidas para baños y lugares para dejar la maleta (se guardan en la primera línea de las notas) */
+const SERVICE_TAGS: Partial<Record<Category, string[]>> = {
+  restroom: ["Gratis", "De pago", "Accesible", "Cambiador", "Limpio", "En estación", "En centro comercial", "Abierto 24 h"],
+  luggage: ["Lockers", "Consigna", "En el hotel", "Servicio (Bounce, ecbo…)", "Maletas grandes", "Acepta tarjeta", "Abierto 24 h"],
+};
+const isService = (c: Category) => c === "restroom" || c === "luggage";
+
+/** "Gratis · Accesible\nPiso 2" → etiquetas conocidas + el resto de la nota */
+function splitServiceNotes(notes: string, category: Category): { tags: string[]; rest: string } {
+  const known = SERVICE_TAGS[category] ?? [];
+  const [first, ...more] = notes.split("\n");
+  const parts = first.split(" · ").map((s) => s.trim()).filter(Boolean);
+  if (parts.length && parts.every((p) => known.includes(p))) return { tags: parts, rest: more.join("\n") };
+  return { tags: [], rest: notes };
+}
+
 export function PlaceForm({ open, onClose, item, onSaved }: FormProps<Place>) {
   const center = useFallbackCenter();
   const { data } = useTrip();
+  const initialCat = (item?.category ?? "food") as Category;
+  const [tags, setTags] = useState<string[]>(() => splitServiceNotes(item?.notes ?? "", initialCat).tags);
   const [f, setF] = useState({
     name: item?.name ?? "",
     category: (item?.category ?? "food") as Category,
@@ -572,12 +590,27 @@ export function PlaceForm({ open, onClose, item, onSaved }: FormProps<Place>) {
     must_go: item?.must_go ?? false,
     visited: item?.visited ?? false,
     rating: item?.rating ?? null,
-    notes: item?.notes ?? "",
+    notes: splitServiceNotes(item?.notes ?? "", initialCat).rest,
   });
   const [loc, setLoc] = useState<LocationValue>({ address: item?.address ?? "", lat: item?.lat ?? null, lng: item?.lng ?? null });
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((p) => ({ ...p, [k]: v }));
   const dest = data.destinations.find((d) => String(d.id) === f.destination_id);
   const cat = CATEGORIES[f.category];
+  const service = isService(f.category);
+  const serviceTags = SERVICE_TAGS[f.category] ?? [];
+  const location = (
+    <LocationPicker
+      value={loc}
+      onChange={setLoc}
+      onName={(n) => setF((p) => ({ ...p, name: p.name || n }))}
+      countryCode={dest?.country_code}
+      fallbackCenter={center}
+      icon={cat.icon}
+      color={cat.color}
+      placeholderQuery={f.name || undefined}
+      label={service ? "¿Dónde está?" : "Ubicación"}
+    />
+  );
   return (
     <FormSheet
       onSaved={onSaved}
@@ -585,17 +618,53 @@ export function PlaceForm({ open, onClose, item, onSaved }: FormProps<Place>) {
       onClose={onClose}
       type="places"
       id={item?.id}
-      title={item?.id ? "Editar lugar" : "Guardar lugar"}
-      subtitle="Restaurantes, cafés, atracciones… todo lo que no te quieres perder."
+      title={item?.id ? "Editar lugar" : f.category === "restroom" ? "Guardar un baño" : f.category === "luggage" ? "Dónde dejar la maleta" : "Guardar lugar"}
+      subtitle={service ? "Usa tu ubicación, pega el enlace de Google Maps o toca el mapa. Lo verás en el mapa y en \"Baños cerca\" / \"Guardar maleta\"." : "Restaurantes, cafés, atracciones… todo lo que no te quieres perder."}
       what={`el lugar ${f.name}`}
-      build={() => ({ ...f, ...loc, destination_id: f.destination_id || null, rating: f.visited ? f.rating : null })}
+      build={() => ({
+        ...f,
+        ...loc,
+        destination_id: f.destination_id || null,
+        rating: f.visited ? f.rating : null,
+        notes: service ? [tags.filter((t) => serviceTags.includes(t)).join(" · "), f.notes.trim()].filter(Boolean).join("\n") : f.notes,
+      })}
     >
       {(err) => (
         <>
-          <Input label="Nombre" value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Ej. Ichiran Ramen Shibuya" required error={fieldErr(err, "name")} />
+          {/* En baños y maletas lo importante es dónde está: la ubicación va primero */}
+          {service ? location : null}
+          <Input
+            label="Nombre"
+            value={f.name}
+            onChange={(e) => set("name", e.target.value)}
+            placeholder={f.category === "restroom" ? "Ej. Baño del centro comercial, piso 2" : f.category === "luggage" ? "Ej. Lockers salida sur de la estación" : "Ej. Ichiran Ramen Shibuya"}
+            required
+            error={fieldErr(err, "name")}
+          />
           <CategoryGrid value={f.category} onChange={(v) => set("category", v)} layoutId="place-cat" />
+          {service ? (
+            <Field label="Detalles rápidos">
+              <div className="flex flex-wrap gap-1.5">
+                {serviceTags.map((t) => {
+                  const on = tags.includes(t);
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setTags((prev) => (on ? prev.filter((x) => x !== t) : [...prev, t]))}
+                      className={cn("inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold ring-1 transition", on ? "bg-ink-900 text-white ring-ink-900" : "bg-white text-ink-600 ring-ink-900/10 hover:ring-brand-300")}
+                    >
+                      {on ? <CircleCheck className="h-3.5 w-3.5" /> : null}
+                      {t}
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
+          ) : null}
           <DestinationChips value={f.destination_id} onChange={(v) => set("destination_id", v)} />
-          <LocationPicker value={loc} onChange={setLoc} onName={(n) => setF((p) => ({ ...p, name: p.name || n }))} countryCode={dest?.country_code} fallbackCenter={center} icon={cat.icon} color={cat.color} placeholderQuery={f.name || undefined} />
+          {service ? null : location}
+          {service ? null : (
           <Field label="Precio">
             <div className="flex gap-2">
               {[1, 2, 3, 4].map((n) => (
@@ -610,11 +679,14 @@ export function PlaceForm({ open, onClose, item, onSaved }: FormProps<Place>) {
               ))}
             </div>
           </Field>
+          )}
+          {service ? null : (
           <div className="grid gap-2 sm:grid-cols-2">
             <Switch checked={f.must_go} onChange={(v) => set("must_go", v)} label={<span className="inline-flex items-center gap-1.5"><Star className="h-4 w-4 fill-amber-400 text-amber-400" /> Imperdible</span>} description="Aparece primero." />
             <Switch checked={f.visited} onChange={(v) => set("visited", v)} label={<span className="inline-flex items-center gap-1.5"><CircleCheck className="h-4 w-4 text-emerald-600" /> Ya fuimos</span>} />
           </div>
-          {f.visited ? (
+          )}
+          {f.visited && !service ? (
             <Field label="¿Qué tal estuvo?">
               <div className="flex gap-1">
                 {[1, 2, 3, 4, 5].map((n) => (
@@ -625,8 +697,14 @@ export function PlaceForm({ open, onClose, item, onSaved }: FormProps<Place>) {
               </div>
             </Field>
           ) : null}
-          <Input label="Enlace (Google Maps, web, Instagram…)" value={f.url} onChange={(e) => set("url", e.target.value)} placeholder="https://…" error={fieldErr(err, "url")} />
-          <Textarea label="Notas" value={f.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Qué pedir, horario, reservar antes…" rows={2} />
+          {service ? null : <Input label="Enlace (Google Maps, web, Instagram…)" value={f.url} onChange={(e) => set("url", e.target.value)} placeholder="https://…" error={fieldErr(err, "url")} />}
+          <Textarea
+            label="Notas"
+            value={f.notes}
+            onChange={(e) => set("notes", e.target.value)}
+            placeholder={f.category === "restroom" ? "Piso, junto a qué tienda, código de la puerta…" : f.category === "luggage" ? "Horario, precio por día, tamaño de los lockers…" : "Qué pedir, horario, reservar antes…"}
+            rows={2}
+          />
         </>
       )}
     </FormSheet>

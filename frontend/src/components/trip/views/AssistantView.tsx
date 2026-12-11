@@ -7,13 +7,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { AI_MODEL_LABEL, aiChat, useAiStatus, type AiChatMessage, type AiProposal } from "@/lib/ai";
 import { serializeRoute, STEP_MODES } from "@/lib/route";
-import { geocode } from "@/lib/maps";
+import { geocode, isMapsLink, resolveMapsLink } from "@/lib/maps";
 import { takeShared } from "@/lib/share";
 import { countryName } from "@/lib/countries";
 import { addDays, fmtDate, fmtTime, todayISO, tripPhase } from "@/lib/dates";
 import { CATEGORIES, EXPENSE_CATEGORIES } from "@/lib/theme";
 import { destinationOn, lodgingOn } from "@/lib/trip";
-import { cn, firstName, money } from "@/lib/format";
+import { cn, firstName, money, parseCoords } from "@/lib/format";
 import { convert, useRates } from "@/lib/rates";
 import type { Activity, DocCategory, EntityType, Expense, Place, TravelDoc, TripDocument } from "@/lib/types";
 import { DOC_KINDS, docPhones, existingDoc, filledFields, maskNumber } from "@/lib/traveldocs";
@@ -637,7 +637,18 @@ export function AssistantView({ day, embedded, onClose }: { day?: string; embedd
   const addProposal = async (msg: number, idx: number, p: AiProposal, review = false) => {
     if (p.kind === "place") {
       pendingMark.current = { msg, idx, p };
-      placeEd.openNew({ name: p.title, category: p.category, address: p.address, notes: p.notes, destination_id: p.destination_id });
+      // Si el usuario mandó la ubicación (enlace de Google Maps o coordenadas), el lugar queda ubicado en el mapa
+      const asked = messages[msg - 1]?.role === "user" ? messages[msg - 1].content : "";
+      const link = [p.address, p.notes, asked].map((t) => t?.match(/https?:\/\/\S+/)?.[0]).find((u) => u && isMapsLink(u));
+      const coords = !link ? parseCoords(asked) : null;
+      let at: { lat?: number; lng?: number; address?: string | null; url?: string } = {};
+      if (link) {
+        setAdding(`${msg}-${idx}`);
+        const r = await resolveMapsLink(link).catch(() => null);
+        setAdding(null);
+        if (r?.lat != null && r.lng != null) at = { lat: r.lat, lng: r.lng, address: r.address ?? p.address, url: link };
+      } else if (coords) at = { lat: coords.lat, lng: coords.lng };
+      placeEd.openNew({ name: p.title, category: p.category, address: p.address, notes: p.notes, destination_id: p.destination_id, ...at });
       return;
     }
     if (p.kind === "document" && review) {
