@@ -26,6 +26,8 @@ import { useEditor } from "../useEditor";
 import { useTrip } from "../TripContext";
 import { DayTasks } from "../DayTasks";
 import { DayChat } from "../DayChat";
+import { useStationCoords } from "../useStationCoords";
+import { stationMarkers, trainsOn } from "@/lib/stations";
 import { NearbyServiceButtons, useNearbyServices } from "../NearbyServices";
 
 function DayStatus({ day }: { day: string }) {
@@ -175,6 +177,7 @@ function DayDetail({ day, index, onAdd, onEdit, onEvent }: { day: string; index:
   const dest = destinationOn(data, day);
   const lodging = lodgingOn(data, day);
   const events = dayEvents(data, day);
+  const station = useStationCoords();
   const acts = events.filter((e): e is Extract<DayEvent, { kind: "activity" }> => e.kind === "activity").map((e) => e.activity);
   const doneCount = acts.filter((a) => a.done).length;
   // "Esta noche · Cómo volver al hospedaje" al final del día. También el día del check-in:
@@ -195,6 +198,8 @@ function DayDetail({ day, index, onAdd, onEdit, onEvent }: { day: string; index:
   if (lodging?.lat != null && lodging.lng != null) {
     markers.push({ id: `l${lodging.id}`, lat: lodging.lat, lng: lodging.lng, icon: BedDouble, color: "#1e40af", title: lodging.name, kindLabel: "Hospedaje" });
   }
+  // Estaciones de los trenes del día: de dónde sales y a dónde llegas, con tus boletos y cómo llegar
+  for (const t of trainsOn(data, day)) markers.push(...stationMarkers(data, t, station, day));
   const route = acts.map((a) => activityCoords(data, a)).filter(Boolean).map((c) => [c!.lat, c!.lng] as [number, number]);
 
   // Ideas: lugares guardados en este destino que aún no están en el itinerario

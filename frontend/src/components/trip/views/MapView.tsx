@@ -4,8 +4,7 @@ import { BedDouble, CalendarDays, CircleCheck, Earth, LocateFixed, type LucideIc
 import { motion } from "motion/react";
 import { useMemo, useState } from "react";
 import { countryName } from "@/lib/countries";
-import { datePart, fmtDate, fmtTime, fmtWeekday, todayISO } from "@/lib/dates";
-import { trainMode } from "@/lib/trains";
+import { fmtDate, fmtTime, fmtWeekday, todayISO } from "@/lib/dates";
 import { CATEGORIES } from "@/lib/theme";
 import { activitiesOn, activityCoords, destinationOn, lodgingOn, tripDays } from "@/lib/trip";
 import { cn } from "@/lib/format";
@@ -13,6 +12,8 @@ import { Flag } from "@/components/ui/Bits";
 import { Picker } from "@/components/ui/Picker";
 import { TripMap, type MapMarker } from "@/components/map";
 import { useGeo } from "../Geo";
+import { useStationCoords } from "../useStationCoords";
+import { stationMarkers, trainsOn } from "@/lib/stations";
 import { useTrip } from "../TripContext";
 
 type Layer = "places" | "lodgings" | "activities" | "trains";
@@ -26,6 +27,7 @@ export function MapView() {
   const [focus, setFocus] = useState<string | null>(param("focus"));
   const geo = useGeo();
   const [locate, setLocate] = useState(0);
+  const station = useStationCoords();
 
   const { markers, route } = useMemo(() => {
     const out: MapMarker[] = [];
@@ -43,13 +45,8 @@ export function MapView() {
         out.push({ id: `a${a.id}`, lat: c.lat, lng: c.lng, icon: cat.icon, color: cat.color, title: a.title, subtitle: a.start_time ? fmtTime(a.start_time) : undefined, kindLabel: `Paso ${++i}`, num: i });
         route.push([c.lat, c.lng]);
       }
-      // Estaciones de los trenes de ese día
-      for (const t of data.trains ?? []) {
-        if (datePart(t.depart_at) !== day && datePart(t.arrive_at) !== day) continue;
-        const m = trainMode(t);
-        if (datePart(t.depart_at) === day && t.from_lat != null && t.from_lng != null) out.push({ id: `ts${t.id}`, lat: t.from_lat, lng: t.from_lng, icon: m.icon, color: m.color, title: t.from_station, subtitle: `Sale ${fmtTime(t.depart_at)}${t.platform ? ` · andén ${t.platform}` : ""}`, kindLabel: m.label });
-        if (datePart(t.arrive_at ?? t.depart_at) === day && t.to_lat != null && t.to_lng != null) out.push({ id: `te${t.id}`, lat: t.to_lat, lng: t.to_lng, icon: m.icon, color: m.color, title: t.to_station, subtitle: t.arrive_at ? `Llega ${fmtTime(t.arrive_at)}` : undefined, kindLabel: m.label });
-      }
+      // Estaciones de los trenes de ese día (con boletos y cómo llegar)
+      for (const t of trainsOn(data, day)) out.push(...stationMarkers(data, t, station, day));
       const l = lodgingOn(data, day);
       if (l?.lat != null && l.lng != null) out.push({ id: `l${l.id}`, lat: l.lat, lng: l.lng, icon: BedDouble, color: "#1e40af", title: l.name, subtitle: l.address ?? undefined, kindLabel: "Hospedaje" });
       return { markers: out, route };
@@ -66,13 +63,7 @@ export function MapView() {
         if (l.lat == null || l.lng == null || !inDest(l.destination_id)) continue;
         out.push({ id: `l${l.id}`, lat: l.lat, lng: l.lng, icon: BedDouble, color: "#1e40af", title: l.name, subtitle: l.address ?? undefined, kindLabel: "Hospedaje" });
       }
-    if (layers.trains)
-      for (const t of data.trains ?? []) {
-        const m = trainMode(t);
-        const when = fmtDate(t.depart_at.slice(0, 10), { weekday: "short", day: "numeric", month: "short" });
-        if (t.from_lat != null && t.from_lng != null) out.push({ id: `ts${t.id}`, lat: t.from_lat, lng: t.from_lng, icon: m.icon, color: m.color, title: t.from_station, subtitle: `${when} · sale ${fmtTime(t.depart_at)} hacia ${t.to_station}`, kindLabel: m.label });
-        if (t.to_lat != null && t.to_lng != null) out.push({ id: `te${t.id}`, lat: t.to_lat, lng: t.to_lng, icon: m.icon, color: m.color, title: t.to_station, subtitle: `${when} · llegada desde ${t.from_station}`, kindLabel: m.label });
-      }
+    if (layers.trains) for (const t of data.trains ?? []) out.push(...stationMarkers(data, t, station));
     if (layers.activities)
       for (const a of data.activities) {
         if (a.lat == null || a.lng == null) continue; // las ligadas a un lugar ya aparecen como lugar
@@ -84,7 +75,7 @@ export function MapView() {
         out.push({ id: `a${a.id}`, lat: a.lat, lng: a.lng, icon: cat.icon, color: cat.color, title: a.title, subtitle: fmtDate(a.day, { weekday: "short", day: "numeric", month: "short" }), kindLabel: "Actividad" });
       }
     return { markers: out, route };
-  }, [data, layers, dest, day]);
+  }, [data, layers, dest, day, station]);
 
   const withoutCoords = data.places.filter((p) => p.lat == null).length;
 

@@ -192,14 +192,28 @@ export function TripMap({
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-400">{m.kindLabel}</p>
                 <p className="mt-0.5 text-sm font-bold text-ink-900">{m.title}</p>
                 {m.subtitle ? <p className="mt-0.5 text-xs text-ink-500">{m.subtitle}</p> : null}
-                <a
-                  href={`https://www.google.com/maps/dir/?api=1&destination=${m.lat},${m.lng}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-2 inline-flex items-center rounded-lg bg-brand-500 px-2.5 py-1.5 text-xs font-semibold !text-white"
-                >
-                  Cómo llegar <ArrowUpRight className="ml-0.5 h-3.5 w-3.5" />
-                </a>
+                {m.details?.length ? (
+                  <ul className="mt-1.5 flex flex-col gap-0.5 rounded-lg bg-sand-50 px-2 py-1.5">
+                    {m.details.map((d) => (
+                      <li key={d} className="text-xs font-semibold text-ink-700">
+                        🎫 {d}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                <div className="mt-2 flex flex-col items-start gap-1.5">
+                  {(m.links?.length ? m.links : [{ label: "Cómo llegar", href: `https://www.google.com/maps/dir/?api=1&destination=${m.lat},${m.lng}` }]).map((l, i) => (
+                    <a
+                      key={l.href}
+                      href={l.href}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={`inline-flex max-w-full items-center whitespace-normal rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold ${i === 0 ? "bg-brand-500 !text-white" : "bg-sand-100 !text-ink-700"}`}
+                    >
+                      {l.label} <ArrowUpRight className="ml-0.5 h-3.5 w-3.5" />
+                    </a>
+                  ))}
+                </div>
               </div>
             </Popup>
           </Marker>
