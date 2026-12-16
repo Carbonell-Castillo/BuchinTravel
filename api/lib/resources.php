@@ -10,7 +10,7 @@ $PLACE_CATEGORIES    = ['food', 'cafe', 'bar', 'sight', 'museum', 'nature', 'sho
 if (!defined('CHECKLIST_LISTS')) {
     define('CHECKLIST_LISTS', ['departure', 'packing', 'todo']);
 }
-$EXPENSE_CATEGORIES  = ['food', 'lodging', 'transport', 'flights', 'activities', 'shopping', 'other'];
+$EXPENSE_CATEGORIES  = ['food', 'lodging', 'transport', 'flights', 'activities', 'shopping', 'souvenirs', 'other'];
 
 return [
     'destinations' => [

@@ -488,7 +488,7 @@ TXT,
         'route'            => ['type' => 'array', 'items' => $sc['step']],
         'amount'           => ['type' => 'string', 'description' => 'Solo expense: total como número sin símbolo; vacío en lo demás'],
         'currency'         => ['type' => 'string', 'description' => 'Solo expense: código ISO de 3 letras'],
-        'expense_category' => ['type' => 'string', 'enum' => ['food', 'lodging', 'transport', 'flights', 'activities', 'shopping', 'other']],
+        'expense_category' => ['type' => 'string', 'enum' => ['food', 'lodging', 'transport', 'flights', 'activities', 'shopping', 'souvenirs', 'other']],
         'doc_kind'         => ['type' => 'string', 'description' => 'Solo document: passport, visa, id_card, insurance, license, vaccine u other'],
         'doc_number'       => ['type' => 'string', 'description' => 'Solo document: número del pasaporte, visa, póliza…'],
     ]);
@@ -577,7 +577,7 @@ TXT,
             'currency'       => $kind === 'expense' ? $currency : null,
             'doc_kind'       => $kind === 'document' ? (in_array($p['doc_kind'] ?? '', ['passport', 'visa', 'id_card', 'insurance', 'license', 'vaccine', 'other'], true) ? $p['doc_kind'] : 'other') : null,
             'doc_number'     => $kind === 'document' ? (mb_substr(trim((string) ($p['doc_number'] ?? '')), 0, 80) ?: null) : null,
-            'expense_category' => in_array($p['expense_category'] ?? '', ['food', 'lodging', 'transport', 'flights', 'activities', 'shopping', 'other'], true) ? $p['expense_category'] : 'other',
+            'expense_category' => in_array($p['expense_category'] ?? '', ['food', 'lodging', 'transport', 'flights', 'activities', 'shopping', 'souvenirs', 'other'], true) ? $p['expense_category'] : 'other',
         ];
     }
 

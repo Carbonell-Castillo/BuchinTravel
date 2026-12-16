@@ -25,6 +25,8 @@ const TRIP_FIELDS = [
     'currency'    => ['type' => 'currency', 'default' => 'MXN'],
     // Presupuesto total en la moneda principal (opcional)
     'budget'      => ['type' => 'decimal', 'min' => 0],
+    // Presupuesto por día en la moneda principal (opcional)
+    'daily_budget' => ['type' => 'decimal', 'min' => 0],
 ];
 
 $user = require_user();

@@ -26,6 +26,8 @@ export interface Trip {
   currency: string;
   /** Presupuesto total en la moneda principal (MySQL DECIMAL llega como texto) */
   budget?: number | string | null;
+  /** Presupuesto por día en la moneda principal */
+  daily_budget?: number | string | null;
   created_at: string;
   updated_at: string;
 }
@@ -222,7 +224,7 @@ export interface ChecklistItem extends Row {
   sort_order: number;
 }
 
-export type ExpenseCategory = "food" | "lodging" | "transport" | "flights" | "activities" | "shopping" | "other";
+export type ExpenseCategory = "food" | "lodging" | "transport" | "flights" | "activities" | "shopping" | "souvenirs" | "other";
 
 export interface Expense extends Row {
   title: string;

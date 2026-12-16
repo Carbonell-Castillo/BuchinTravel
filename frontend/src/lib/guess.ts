@@ -68,7 +68,8 @@ const EXPENSE_RULES: [ExpenseCategory, RegExp][] = [
   ["transport", /\b(uber|taxi|didi|cabify|bolt|metro|tren|bus|autob[uú]s|ferry|gasolina|peaje|estacionamiento|parking|suica|pasmo|t-money|transporte|traslado|renta de auto|scooter)\b/i],
   ["food", /\b(comida|cena|almuerzo|desayuno|brunch|restaurante|caf[eé]|coffee|bar|tragos|cerveza|vino|helado|ramen|sushi|tacos|pizza|snack|super(mercado)?|mercado|panader[ií]a|propina|lunch)\b/i],
   ["activities", /\b(museo|entrada|entradas|tour|excursi[oó]n|ticket|boleto|show|concierto|parque|teamlab|clase|visita|espect[aá]culo|onsen|spa)\b/i],
-  ["shopping", /\b(compra|compras|souvenir|regalo|tienda|ropa|zapatos|outlet|mall|farmacia|recuerdo)\b/i],
+  ["souvenirs", /\b(souvenirs?|suvenirs?|recuerdos?|regalos?|postal(es)?|im[aá]n(es)?|llaveros?)\b/i],
+  ["shopping", /\b(compra|compras|tienda|ropa|zapatos|outlet|mall|farmacia)\b/i],
 ];
 
 export function guessExpenseCategory(text: string): ExpenseCategory | null {

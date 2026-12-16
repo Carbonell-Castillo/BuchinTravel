@@ -18,6 +18,7 @@ import {
   Trees,
   UtensilsCrossed,
   FileText,
+  Gift,
   Wallet,
 } from "lucide-react";
 import type { Category, DocCategory, ExpenseCategory } from "./types";
@@ -88,6 +89,7 @@ export const EXPENSE_CATEGORIES: Record<ExpenseCategory, { label: string; icon: 
   flights: { label: "Vuelos", icon: Plane, color: "#f2a600" },
   activities: { label: "Actividades", icon: Ticket, color: "#00b894" },
   shopping: { label: "Compras", icon: ShoppingBag, color: "#ee7fac" },
+  souvenirs: { label: "Souvenirs", icon: Gift, color: "#c2410c" },
   other: { label: "Otro", icon: Wallet, color: "#8a8f98" },
 };
 
