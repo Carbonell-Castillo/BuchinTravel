@@ -7,7 +7,7 @@ import { addDays, diffDays, eachDay, fmtDate, fmtDayLong, fmtWeekday, todayISO, 
 import { EXPENSE_CATEGORIES } from "@/lib/theme";
 import { cn, firstName, money } from "@/lib/format";
 import { convert, useRates } from "@/lib/rates";
-import { settle, splitLabel } from "@/lib/expenses";
+import { settle, sharesOf, splitLabel } from "@/lib/expenses";
 import type { Expense, ExpenseCategory } from "@/lib/types";
 import { Avatar, EmptyState, IconTile, SectionHeader } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/Button";
@@ -370,6 +370,8 @@ export function ExpensesView() {
   const viewCur = cur === ALL ? base : cur;
   const [filter, setFilter] = useState<ExpenseCategory | null>(null);
   const [query, setQuery] = useState("");
+  // Filtro por persona: gastos que pagó o en los que le toca una parte
+  const [person, setPerson] = useState<number | null>(null);
 
   const rows: Row[] = useMemo(() => {
     if (cur !== ALL) return data.expenses.filter((e) => e.currency === cur).map((e) => ({ ...e, value: e.amount }));
@@ -421,10 +423,29 @@ export function ExpensesView() {
   const daysSoFar = phase.phase === "ongoing" ? phase.dayNumber : phase.phase === "past" ? phase.totalDays : daily.filter((d) => d.total).length;
   const perDay = daysSoFar ? stats.total / daysSoFar : 0;
 
+  /** Parte que le toca a una persona de un gasto (el total si es personal y lo pagó ella) */
+  const partOf = (e: Row, id: number) => (e.shared ? (sharesOf(e, data.members, e.value).get(id) ?? 0) : e.paid_by === id ? e.value : 0);
+  const involves = (e: Row, id: number) => e.paid_by === id || partOf(e, id) > 0;
+
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return rows.filter((e) => (!filter || e.category === filter) && (!q || e.title.toLowerCase().includes(q) || (e.notes ?? "").toLowerCase().includes(q)));
-  }, [rows, filter, query]);
+    return rows.filter(
+      (e) =>
+        (!filter || e.category === filter) &&
+        (person == null || involves(e, person)) &&
+        (!q || e.title.toLowerCase().includes(q) || (e.notes ?? "").toLowerCase().includes(q))
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, filter, query, person, data.members]);
+  const personStats = useMemo(() => {
+    if (person == null) return null;
+    return {
+      paid: visible.filter((e) => e.paid_by === person).reduce((s, e) => s + e.value, 0),
+      part: visible.reduce((s, e) => s + partOf(e, person), 0),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, person, data.members]);
+  const personName = (id: number) => (id === me.id ? "Tú" : firstName(data.members.find((m) => m.id === id)?.name));
 
   const grouped = useMemo(() => {
     const g = new Map<string, Row[]>();
@@ -567,7 +588,13 @@ export function ExpensesView() {
                 )}
                 <div className="mt-auto flex flex-col gap-2 border-t border-ink-900/5 pt-3">
                   {stats.perPerson.map((p) => (
-                    <div key={p.m.id} className="flex items-center gap-2 text-sm">
+                    <button
+                      key={p.m.id}
+                      type="button"
+                      onClick={() => setPerson((x) => (x === p.m.id ? null : p.m.id))}
+                      className={cn("-mx-1.5 flex items-center gap-2 rounded-xl px-1.5 py-1 text-left text-sm transition hover:bg-sand-50", person === p.m.id ? "bg-sand-100" : "")}
+                      aria-label={`Ver gastos de ${firstName(p.m.name)}`}
+                    >
                       <Avatar name={p.m.name} color={p.m.color} size="xs" />
                       <span className="min-w-0 flex-1">
                         <span className="flex justify-between gap-2">
@@ -578,7 +605,7 @@ export function ExpensesView() {
                           <span className="block h-full rounded-full" style={{ width: `${stats.total ? (p.total / stats.total) * 100 : 0}%`, background: p.m.color }} />
                         </span>
                       </span>
-                    </div>
+                    </button>
                   ))}
                   {stats.sharedTotal ? (
                     <p className="flex items-center gap-1.5 pt-1 text-xs text-ink-400">
@@ -645,9 +672,36 @@ export function ExpensesView() {
                 </button>
               ) : null}
             </div>
-            {filter || query ? (
+            {/* Filtro por persona */}
+            {data.members.length > 1 ? (
+              <div className="no-scrollbar -mx-4 flex items-center gap-1.5 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0">
+                <button
+                  onClick={() => setPerson(null)}
+                  className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-bold transition", person == null ? "bg-ink-900 text-white" : "bg-white text-ink-500 ring-1 ring-ink-900/5")}
+                >
+                  <Users className="h-3.5 w-3.5" /> Todos
+                </button>
+                {data.members.map((m) => (
+                  <button
+                    key={m.id}
+                    onClick={() => setPerson((x) => (x === m.id ? null : m.id))}
+                    className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-full py-1 pl-1 pr-3.5 text-sm font-bold transition", person === m.id ? "bg-ink-900 text-white" : "bg-white text-ink-500 ring-1 ring-ink-900/5")}
+                  >
+                    <Avatar name={m.name} color={m.color} size="xs" />
+                    {m.id === me.id ? "Tú" : firstName(m.name)}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {filter || query || person != null ? (
               <p className="px-1 text-xs font-semibold text-ink-400">
                 {visible.length} {visible.length === 1 ? "gasto" : "gastos"} · {money(visible.reduce((s, e) => s + e.value, 0), viewCur)}
+                {personStats && person != null ? (
+                  <>
+                    {" "}
+                    · {personName(person)} {person === me.id ? "pagaste" : "pagó"} <b className="text-ink-700">{money(personStats.paid, viewCur)}</b> · {person === me.id ? "te toca" : "le toca"} <b className="text-ink-700">{money(personStats.part, viewCur)}</b>
+                  </>
+                ) : null}
               </p>
             ) : null}
 
@@ -683,6 +737,11 @@ export function ExpensesView() {
                           <span className="shrink-0 text-right">
                             <span className="block font-display text-base font-bold text-ink-900">{money(e.amount, e.currency)}</span>
                             {converted ? <span className="block text-[11px] font-semibold text-ink-400">≈ {money(e.value, base)}</span> : null}
+                            {person != null && e.shared && Math.abs(partOf(e, person) - e.value) > 0.005 ? (
+                              <span className="block text-[11px] font-semibold text-brand-600">
+                                {person === me.id ? "tu parte" : `parte de ${personName(person)}`} {money(partOf(e, person), viewCur)}
+                              </span>
+                            ) : null}
                           </span>
                         </motion.button>
                       );
