@@ -27,6 +27,8 @@ const TRIP_FIELDS = [
     'budget'      => ['type' => 'decimal', 'min' => 0],
     // Presupuesto por día en la moneda principal (opcional)
     'daily_budget' => ['type' => 'decimal', 'min' => 0],
+    // Presupuesto por persona (JSON): {"7":{"total":500,"daily":50}} · NULL = presupuesto del grupo
+    'member_budgets' => ['type' => 'text'],
 ];
 
 $user = require_user();
@@ -56,6 +58,36 @@ function validate_cover_photo(array $t): void
     if ($p !== null && $p !== 'none' && !preg_match('~^https://(upload|thumb)\.wikimedia\.org/[^\s"\'<>]+$~', (string) $p)) {
         fail('La foto de portada no es válida', 422, ['field' => 'cover_photo']);
     }
+}
+
+/** Deja solo integrantes del viaje con montos válidos; sin ninguno → NULL (presupuesto del grupo) */
+function normalize_member_budgets(?string $raw, int $tripId): ?string
+{
+    if ($raw === null || trim($raw) === '') {
+        return null;
+    }
+    $j = json_decode($raw, true);
+    if (!is_array($j)) {
+        fail('El presupuesto por persona no es válido', 422, ['field' => 'member_budgets']);
+    }
+    $ids = array_map('intval', array_column(q_all('SELECT user_id FROM trip_members WHERE trip_id = ?', [$tripId]), 'user_id'));
+    $out = [];
+    foreach ($j as $k => $v) {
+        $mid = (int) $k;
+        if (!in_array($mid, $ids, true) || !is_array($v)) {
+            continue;
+        }
+        $row = [];
+        foreach (['total', 'daily'] as $f) {
+            if (isset($v[$f]) && is_numeric($v[$f]) && (float) $v[$f] > 0 && (float) $v[$f] < 9_999_999_999) {
+                $row[$f] = round((float) $v[$f], 2);
+            }
+        }
+        if ($row) {
+            $out[(string) $mid] = $row;
+        }
+    }
+    return $out ? json_encode($out) : null;
 }
 
 function validate_trip_dates(array $t): void
@@ -149,6 +181,7 @@ switch ($method) {
 
     case 'POST': {
         $data = validate_fields(TRIP_FIELDS, body(), 0, false);
+        unset($data['member_budgets']);
         validate_trip_dates($data);
         validate_cover_photo($data);
         $data['owner_id'] = $uid;
@@ -173,6 +206,9 @@ switch ($method) {
         $data = validate_fields(TRIP_FIELDS, body(), $id, true);
         validate_trip_dates(array_merge($current, $data));
         validate_cover_photo($data);
+        if (array_key_exists('member_budgets', $data)) {
+            $data['member_budgets'] = normalize_member_budgets($data['member_budgets'], $id);
+        }
         if ($data) {
             $sets = implode(', ', array_map(static fn ($c) => "`$c` = ?", array_keys($data)));
             q("UPDATE trips SET $sets WHERE id = ?", [...array_values($data), $id]);

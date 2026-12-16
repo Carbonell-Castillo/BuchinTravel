@@ -7,7 +7,7 @@ import { addDays, diffDays, eachDay, fmtDate, fmtDayLong, fmtWeekday, todayISO, 
 import { EXPENSE_CATEGORIES } from "@/lib/theme";
 import { cn, firstName, money } from "@/lib/format";
 import { convert, useRates } from "@/lib/rates";
-import { settle, sharesOf, splitLabel } from "@/lib/expenses";
+import { parseMemberBudgets, partOf as partOfExpense, settle, splitLabel } from "@/lib/expenses";
 import type { Expense, ExpenseCategory } from "@/lib/types";
 import { Avatar, EmptyState, IconTile, SectionHeader } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/Button";
@@ -27,7 +27,7 @@ type Row = Expense & { value: number };
 
 /* ------------------------------ Gasto por día ------------------------------ */
 
-function DailyChart({ days, cur, today, limit = 0 }: { days: { day: string; total: number }[]; cur: string; today: string; limit?: number }) {
+function DailyChart({ days, cur, today, limit = 0, who }: { days: { day: string; total: number }[]; cur: string; today: string; limit?: number; who?: string }) {
   const [hover, setHover] = useState<string | null>(null);
   const max = Math.max(...days.map((d) => d.total), limit, 1);
   const over = limit ? days.filter((d) => d.total > limit).length : 0;
@@ -41,7 +41,7 @@ function DailyChart({ days, cur, today, limit = 0 }: { days: { day: string; tota
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="flex items-center gap-1.5 text-sm font-bold text-ink-500">
-            <CalendarDays className="h-4 w-4" /> Gasto por día
+            <CalendarDays className="h-4 w-4" /> Gasto por día{who ? ` · ${who}` : ""}
           </p>
           <p className="mt-0.5 text-xs text-ink-400">
             Promedio {money(avg, cur, true)} por día con gastos{top ? ` · el más alto: ${fmtWeekday(top.day)} ${fmtDate(top.day)}` : ""}
@@ -161,14 +161,40 @@ function budgetColor(pct: number) {
   return pct > 1 ? "#fb7185" : pct > 0.85 ? "#fbbf24" : "#34d399";
 }
 
-/** Presupuesto del viaje: cuánto llevan, cuánto queda, cuánto pueden gastar por día y cómo va hoy */
-function BudgetBar({ total, todayTotal, onEdit }: { total: number; todayTotal: number; onEdit?: () => void }) {
-  const { data } = useTrip();
+/** Gasto de cada persona (su parte) en total y hoy, ya en la moneda del viaje */
+export type MemberSpend = { id: number; total: number; today: number };
+
+function BudgetLine({ icon: Icon, label, spent, limit, cur, onEdit, small, children }: { icon: typeof Target; label: string; spent: number; limit: number; cur: string; onEdit?: () => void; small?: boolean; children?: React.ReactNode }) {
+  const pct = limit ? spent / limit : 0;
+  const color = budgetColor(pct);
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-2 text-xs font-semibold text-white/70">
+        <button onClick={onEdit} disabled={!onEdit} className="inline-flex min-w-0 items-center gap-1.5 hover:text-white disabled:hover:text-white/70">
+          <Icon className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">{label}</span>
+          {onEdit ? <Pencil className="h-3 w-3 shrink-0 opacity-60" /> : null}
+        </button>
+        <span className="shrink-0 font-bold" style={{ color }}>
+          {money(spent, cur, true)} / {money(limit, cur, true)}
+        </span>
+      </div>
+      <div className={cn("mt-1.5 overflow-hidden rounded-full bg-white/10", small ? "h-1.5" : "h-2")}>
+        <motion.div initial={{ width: 0 }} animate={{ width: `${Math.min(100, pct * 100)}%` }} transition={{ duration: 0.7 }} className="h-full rounded-full" style={{ background: color }} />
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** Presupuesto del viaje (del grupo o de cada persona): cuánto llevan, cuánto queda y cómo va hoy */
+function BudgetBar({ total, todayTotal, perMember, onEdit }: { total: number; todayTotal: number; perMember: MemberSpend[]; onEdit?: () => void }) {
+  const { data, me } = useTrip();
   const base = data.trip.currency;
   const budget = Number(data.trip.budget) || 0;
   const daily = Number(data.trip.daily_budget) || 0;
+  const mine = parseMemberBudgets(data.trip.member_budgets);
   const today = todayISO();
-  if (!budget && !daily) {
+  if (!budget && !daily && !mine) {
     return onEdit ? (
       <button onClick={onEdit} className="relative mt-4 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-xs font-bold text-white/85 transition hover:bg-white/20">
         <Target className="h-3.5 w-3.5" /> Fijar presupuesto
@@ -177,108 +203,152 @@ function BudgetBar({ total, todayTotal, onEdit }: { total: number; todayTotal: n
   }
   const phase = tripPhase(data.trip.start_date, data.trip.end_date, today);
   const daysLeft = phase.phase === "ongoing" ? phase.totalDays - phase.dayNumber + 1 : phase.phase === "upcoming" ? phase.totalDays : 0;
-  const pct = budget ? total / budget : 0;
-  const left = budget - total;
-  const color = budgetColor(pct);
-  const dPct = daily ? todayTotal / daily : 0;
-  const dLeft = daily - todayTotal;
-  const dColor = budgetColor(dPct);
   // "Hoy" solo tiene sentido durante el viaje (o si el viaje no tiene fechas)
   const showToday = phase.phase === "ongoing" || phase.phase === "undated";
+
+  const leftText = (spent: number, limit: number) => {
+    const left = limit - spent;
+    return left >= 0 ? (
+      <>
+        Quedan <b className="text-white">{money(left, base, true)}</b>
+        {daysLeft > 0 ? (
+          <>
+            {" "}
+            · <b className="text-white">{money(left / daysLeft, base, true)}</b> por día los {daysLeft} {daysLeft === 1 ? "día" : "días"} que faltan
+          </>
+        ) : null}
+      </>
+    ) : (
+      <>
+        Se pasaron por <b style={{ color: budgetColor(2) }}>{money(-left, base, true)}</b>
+      </>
+    );
+  };
+  const todayText = (spent: number, limit: number) => {
+    const left = limit - spent;
+    return left >= 0 ? (
+      <>
+        Hoy van <b className="text-white">{money(spent, base, true)}</b> · quedan <b className="text-white">{money(left, base, true)}</b> para hoy
+      </>
+    ) : (
+      <>
+        Hoy se pasaron por <b style={{ color: budgetColor(2) }}>{money(-left, base, true)}</b>
+      </>
+    );
+  };
+
+  // Presupuesto por persona: una tarjeta por cada quien (su parte de los gastos)
+  if (mine) {
+    const list = data.members.filter((m) => mine.has(m.id)).sort((a, b) => (a.id === me.id ? -1 : b.id === me.id ? 1 : 0));
+    return (
+      <div className="relative mt-5 flex flex-col gap-3">
+        <p className="flex items-center gap-1.5 text-xs font-bold text-white/60">
+          <Users className="h-3.5 w-3.5" /> Presupuesto por persona
+        </p>
+        {list.map((m) => {
+          const b = mine.get(m.id)!;
+          const sp = perMember.find((x) => x.id === m.id) ?? { total: 0, today: 0 };
+          const who = m.id === me.id ? "Tú" : firstName(m.name);
+          return (
+            <div key={m.id} className="flex gap-2.5 rounded-2xl bg-white/5 p-3">
+              <Avatar name={m.name} color={m.color} size="xs" />
+              <div className="flex min-w-0 flex-1 flex-col gap-2.5">
+                {b.total ? (
+                  <BudgetLine icon={Target} label={`${who} · total`} spent={sp.total} limit={b.total} cur={base} onEdit={onEdit} small>
+                    <p className="mt-1 text-[11px] text-white/70">{leftText(sp.total, b.total)}</p>
+                  </BudgetLine>
+                ) : null}
+                {b.daily && showToday ? (
+                  <BudgetLine icon={CalendarDays} label={`${who} · hoy`} spent={sp.today} limit={b.daily} cur={base} onEdit={onEdit} small>
+                    <p className="mt-1 text-[11px] text-white/70">{todayText(sp.today, b.daily)}</p>
+                  </BudgetLine>
+                ) : b.daily ? (
+                  <p className="text-xs font-semibold text-white/70">
+                    {who} · {money(b.daily, base, true)} por día
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
   return (
     <div className="relative mt-5 flex flex-col gap-4">
       {budget ? (
-        <div>
-          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-white/70">
-            <button onClick={onEdit} disabled={!onEdit} className="inline-flex items-center gap-1.5 hover:text-white disabled:hover:text-white/70">
-              <Target className="h-3.5 w-3.5" /> Presupuesto {money(budget, base, true)}
-              {onEdit ? <Pencil className="h-3 w-3 opacity-60" /> : null}
-            </button>
-            <span className="font-bold" style={{ color }}>
-              {Math.round(pct * 100)}%
-            </span>
-          </div>
-          <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-white/10">
-            <motion.div initial={{ width: 0 }} animate={{ width: `${Math.min(100, pct * 100)}%` }} transition={{ duration: 0.7 }} className="h-full rounded-full" style={{ background: color }} />
-          </div>
-          <p className="mt-1.5 text-xs text-white/75">
-            {left >= 0 ? (
-              <>
-                Te quedan <b className="text-white">{money(left, base, true)}</b>
-                {daysLeft > 0 ? (
-                  <>
-                    {" "}
-                    · <b className="text-white">{money(left / daysLeft, base, true)}</b> por día los {daysLeft} {daysLeft === 1 ? "día" : "días"} que faltan
-                  </>
-                ) : null}
-              </>
-            ) : (
-              <>
-                Se pasaron por <b style={{ color }}>{money(-left, base, true)}</b>
-              </>
-            )}
-          </p>
-        </div>
+        <BudgetLine icon={Target} label={`Presupuesto ${money(budget, base, true)}`} spent={total} limit={budget} cur={base} onEdit={onEdit}>
+          <p className="mt-1.5 text-xs text-white/75">{leftText(total, budget)}</p>
+        </BudgetLine>
       ) : null}
-
-      {daily && !showToday ? (
+      {daily && showToday ? (
+        <BudgetLine icon={CalendarDays} label={`Presupuesto diario ${money(daily, base, true)}`} spent={todayTotal} limit={daily} cur={base} onEdit={onEdit}>
+          <p className="mt-1.5 text-xs text-white/75">{todayText(todayTotal, daily)}</p>
+        </BudgetLine>
+      ) : daily ? (
         <button onClick={onEdit} disabled={!onEdit} className="inline-flex items-center gap-1.5 self-start text-xs font-semibold text-white/70 hover:text-white disabled:hover:text-white/70">
           <CalendarDays className="h-3.5 w-3.5" /> Presupuesto diario {money(daily, base, true)}
           {onEdit ? <Pencil className="h-3 w-3 opacity-60" /> : null}
         </button>
       ) : null}
-
-      {daily && showToday ? (
-        <div>
-          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-white/70">
-            <button onClick={onEdit} disabled={!onEdit} className="inline-flex items-center gap-1.5 hover:text-white disabled:hover:text-white/70">
-              <CalendarDays className="h-3.5 w-3.5" /> Presupuesto diario {money(daily, base, true)}
-              {onEdit ? <Pencil className="h-3 w-3 opacity-60" /> : null}
-            </button>
-            <span className="font-bold" style={{ color: dColor }}>
-              Hoy {Math.round(dPct * 100)}%
-            </span>
-          </div>
-          <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-white/10">
-            <motion.div initial={{ width: 0 }} animate={{ width: `${Math.min(100, dPct * 100)}%` }} transition={{ duration: 0.7 }} className="h-full rounded-full" style={{ background: dColor }} />
-          </div>
-          <p className="mt-1.5 text-xs text-white/75">
-            {dLeft >= 0 ? (
-              <>
-                Hoy llevas <b className="text-white">{money(todayTotal, base, true)}</b> · te quedan <b className="text-white">{money(dLeft, base, true)}</b> para hoy
-              </>
-            ) : (
-              <>
-                Hoy te pasaste por <b style={{ color: dColor }}>{money(-dLeft, base, true)}</b>
-              </>
-            )}
-          </p>
-        </div>
-      ) : null}
     </div>
   );
 }
 
+function MoneyInput({ value, onChange, cur, autoFocus, small }: { value: string; onChange: (v: string) => void; cur: string; autoFocus?: boolean; small?: boolean }) {
+  return (
+    <label className={cn("field flex cursor-text items-center gap-2 focus-within:border-brand-300 focus-within:ring-4 focus-within:ring-brand-100", small ? "py-2" : "py-3")}>
+      <span className={cn("shrink-0 font-bold text-ink-400", small ? "text-base" : "text-xl")}>{currencySymbol(cur)}</span>
+      <input autoFocus={autoFocus} type="number" inputMode="decimal" min="0" step="1" value={value} onChange={(e) => onChange(e.target.value)} placeholder="0" className={cn("w-full min-w-0 bg-transparent font-display font-bold outline-none placeholder:text-ink-300", small ? "text-lg" : "text-3xl")} />
+      {small ? null : <span className="shrink-0 text-sm font-bold text-ink-400">{cur}</span>}
+    </label>
+  );
+}
+
 function BudgetSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { data, refresh } = useTrip();
+  const { data, refresh, me } = useTrip();
   const toast = useToast();
   const base = data.trip.currency;
-  const initial = (v: number | string | null | undefined) => (v != null && Number(v) ? String(Number(v)) : "");
-  const [total, setTotal] = useState(initial(data.trip.budget));
-  const [daily, setDaily] = useState(initial(data.trip.daily_budget));
+  const str = (v: number | string | null | undefined) => (v != null && Number(v) ? String(Number(v)) : "");
+  const saved = parseMemberBudgets(data.trip.member_budgets);
+  const solo = data.members.length < 2;
+  const [mode, setMode] = useState<"group" | "person">(saved && !solo ? "person" : "group");
+  const [total, setTotal] = useState(str(data.trip.budget));
+  const [daily, setDaily] = useState(str(data.trip.daily_budget));
+  const [per, setPer] = useState<Record<number, { total: string; daily: string }>>(() =>
+    Object.fromEntries(data.members.map((m) => [m.id, { total: str(saved?.get(m.id)?.total), daily: str(saved?.get(m.id)?.daily) }]))
+  );
   const [busy, setBusy] = useState(false);
   const phase = tripPhase(data.trip.start_date, data.trip.end_date, todayISO());
   const tripDays = phase.phase === "undated" ? 0 : phase.totalDays;
-  const hasAny = Number(data.trip.budget) || Number(data.trip.daily_budget);
-  const save = async (t: string, d: string) => {
+  const hasAny = Number(data.trip.budget) || Number(data.trip.daily_budget) || saved;
+  const members = [...data.members].sort((a, b) => (a.id === me.id ? -1 : b.id === me.id ? 1 : 0));
+  const setOne = (id: number, k: "total" | "daily", v: string) => setPer((p) => ({ ...p, [id]: { ...p[id], [k]: v } }));
+  const copyToAll = () => {
+    const first = per[members[0].id];
+    setPer(Object.fromEntries(data.members.map((m) => [m.id, { ...first }])));
+  };
+  const perFilled = Object.values(per).some((v) => v.total.trim() || v.daily.trim());
+  const num = (v: string) => (v.trim() === "" ? null : Number(v));
+
+  const save = async (clear = false) => {
     setBusy(true);
     try {
-      await api(`trips.php?id=${data.trip.id}`, {
-        method: "PUT",
-        body: { budget: t.trim() === "" ? null : Number(t), daily_budget: d.trim() === "" ? null : Number(d) },
-      });
+      let body: Record<string, unknown>;
+      if (clear) body = { budget: null, daily_budget: null, member_budgets: null };
+      else if (mode === "person") {
+        const json: Record<string, { total?: number; daily?: number }> = {};
+        for (const [id, v] of Object.entries(per)) {
+          const t = Number(v.total) || 0;
+          const d = Number(v.daily) || 0;
+          if (t || d) json[id] = { ...(t ? { total: t } : {}), ...(d ? { daily: d } : {}) };
+        }
+        body = { budget: null, daily_budget: null, member_budgets: JSON.stringify(json) };
+      } else body = { budget: num(total), daily_budget: num(daily), member_budgets: null };
+      await api(`trips.php?id=${data.trip.id}`, { method: "PUT", body });
       await refresh();
-      toast.success(t.trim() || d.trim() ? "Presupuesto guardado" : "Presupuesto quitado");
+      toast.success(clear ? "Presupuesto quitado" : "Presupuesto guardado");
       onClose();
     } catch (e) {
       toast.error(e);
@@ -286,61 +356,107 @@ function BudgetSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
       setBusy(false);
     }
   };
-  const field = (value: string, set: (v: string) => void, autoFocus?: boolean) => (
-    <label className="field flex cursor-text items-center gap-2 py-3 focus-within:border-brand-300 focus-within:ring-4 focus-within:ring-brand-100">
-      <span className="shrink-0 text-xl font-bold text-ink-400">{currencySymbol(base)}</span>
-      <input autoFocus={autoFocus} type="number" inputMode="decimal" min="0" step="1" value={value} onChange={(e) => set(e.target.value)} placeholder="0" className="w-full min-w-0 bg-transparent font-display text-3xl font-bold outline-none placeholder:text-ink-300" />
-      <span className="shrink-0 text-sm font-bold text-ink-400">{base}</span>
-    </label>
-  );
+
   return (
     <Sheet
       open={open}
       onClose={onClose}
       title="Presupuesto"
-      subtitle={`En ${base}. Los gastos en otras monedas se convierten. Puedes usar uno o los dos.`}
+      subtitle={`En ${base}. Los gastos en otras monedas se convierten. Puedes usar el total, el diario o los dos.`}
       size="sm"
       footer={
         <div className="flex items-center gap-2">
           {hasAny ? (
-            <Button variant="ghost" className="text-rose-600 hover:bg-rose-50" onClick={() => save("", "")} disabled={busy}>
+            <Button variant="ghost" className="text-rose-600 hover:bg-rose-50" onClick={() => save(true)} disabled={busy}>
               Quitar
             </Button>
           ) : null}
           <div className="flex-1" />
-          <Button onClick={() => save(total, daily)} loading={busy} disabled={!total.trim() && !daily.trim()}>
+          <Button onClick={() => save()} loading={busy} disabled={mode === "person" ? !perFilled : !total.trim() && !daily.trim()}>
             Guardar
           </Button>
         </div>
       }
     >
       <div className="flex flex-col gap-4">
-        <div>
-          <p className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-ink-600">
-            <Target className="h-4 w-4" /> Total del viaje
-          </p>
-          {field(total, setTotal, true)}
-        </div>
-        <div>
-          <p className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-ink-600">
-            <CalendarDays className="h-4 w-4" /> Por día
-          </p>
-          {field(daily, setDaily)}
-          {tripDays > 0 && daily.trim() && Number(daily) > 0 ? (
-            <p className="mt-1.5 px-1 text-xs text-ink-400">
-              {tripDays} {tripDays === 1 ? "día" : "días"} × {money(Number(daily), base, true)} = {money(Number(daily) * tripDays, base, true)}
-              {!total.trim() ? (
-                <>
-                  {" "}
-                  ·{" "}
-                  <button type="button" onClick={() => setTotal(String(Number(daily) * tripDays))} className="font-semibold text-brand-600 hover:underline">
-                    Usarlo como total
-                  </button>
-                </>
+        {!solo ? (
+          <div className="grid grid-cols-2 gap-1 rounded-2xl bg-sand-100 p-1">
+            {(
+              [
+                ["group", "Para el grupo", Users],
+                ["person", "Por persona", Target],
+              ] as const
+            ).map(([k, label, Icon]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setMode(k)}
+                className={cn("inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-sm font-bold transition", mode === k ? "bg-white text-ink-900 shadow-soft" : "text-ink-500")}
+              >
+                <Icon className="h-4 w-4" /> {label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        {mode === "group" ? (
+          <>
+            <div>
+              <p className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-ink-600">
+                <Target className="h-4 w-4" /> Total del viaje
+              </p>
+              <MoneyInput value={total} onChange={setTotal} cur={base} autoFocus />
+            </div>
+            <div>
+              <p className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-ink-600">
+                <CalendarDays className="h-4 w-4" /> Por día
+              </p>
+              <MoneyInput value={daily} onChange={setDaily} cur={base} />
+              {tripDays > 0 && daily.trim() && Number(daily) > 0 ? (
+                <p className="mt-1.5 px-1 text-xs text-ink-400">
+                  {tripDays} {tripDays === 1 ? "día" : "días"} × {money(Number(daily), base, true)} = {money(Number(daily) * tripDays, base, true)}
+                  {!total.trim() ? (
+                    <>
+                      {" "}
+                      ·{" "}
+                      <button type="button" onClick={() => setTotal(String(Number(daily) * tripDays))} className="font-semibold text-brand-600 hover:underline">
+                        Usarlo como total
+                      </button>
+                    </>
+                  ) : null}
+                </p>
               ) : null}
-            </p>
-          ) : null}
-        </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="text-xs text-ink-500">Cada quien con su presupuesto. Se compara con lo que le toca a cada persona: sus gastos personales y su parte de los compartidos.</p>
+            {members.map((m, i) => (
+              <div key={m.id} className="rounded-2xl bg-sand-50 p-3 ring-1 ring-ink-900/5">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2 text-sm font-bold text-ink-800">
+                    <Avatar name={m.name} color={m.color} size="xs" /> {m.id === me.id ? "Tú" : firstName(m.name)}
+                  </span>
+                  {i === 0 && (per[m.id]?.total.trim() || per[m.id]?.daily.trim()) ? (
+                    <button type="button" onClick={copyToAll} className="text-xs font-semibold text-brand-600 hover:underline">
+                      Mismo para todos
+                    </button>
+                  ) : null}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <p className="mb-1 text-[11px] font-semibold text-ink-500">Total del viaje</p>
+                    <MoneyInput small value={per[m.id]?.total ?? ""} onChange={(v) => setOne(m.id, "total", v)} cur={base} />
+                  </div>
+                  <div>
+                    <p className="mb-1 text-[11px] font-semibold text-ink-500">Por día</p>
+                    <MoneyInput small value={per[m.id]?.daily ?? ""} onChange={(v) => setOne(m.id, "daily", v)} cur={base} />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </>
+        )}
       </div>
     </Sheet>
   );
@@ -405,6 +521,18 @@ export function ExpensesView() {
     return { total, byCat, debtor, creditor, perPerson, share, sharedTotal, todayTotal, transfers, owed };
   }, [rows, data.members, today]);
 
+  // Parte de cada persona (total y hoy) para el presupuesto por persona
+  const perMember = useMemo(
+    () =>
+      data.members.map((m) => ({
+        id: m.id,
+        total: rows.reduce((s, e) => s + partOfExpense(e, data.members, m.id, e.value), 0),
+        today: rows.filter((e) => e.spent_on === today).reduce((s, e) => s + partOfExpense(e, data.members, m.id, e.value), 0),
+      })),
+    [rows, data.members, today]
+  );
+  const memberBudgets = useMemo(() => parseMemberBudgets(data.trip.member_budgets), [data.trip.member_budgets]);
+
   // Días del viaje (o con gastos) para la gráfica
   const daily = useMemo(() => {
     const dated = rows.filter((e) => e.spent_on);
@@ -416,15 +544,19 @@ export function ExpensesView() {
     }
     const sorted = Array.from(set).sort();
     const days = sorted.length > 1 ? eachDay(sorted[0], sorted[sorted.length - 1]) : sorted;
-    return days.slice(-45).map((day) => ({ day, total: dated.filter((e) => e.spent_on === day).reduce((s, e) => s + e.value, 0) }));
-  }, [rows, data.trip.start_date, data.trip.end_date, today]);
+    // Con una persona elegida, la gráfica muestra su parte de cada día
+    const val = (e: Row) => (person != null ? partOfExpense(e, data.members, person, e.value) : e.value);
+    return days.slice(-45).map((day) => ({ day, total: dated.filter((e) => e.spent_on === day).reduce((s, e) => s + val(e), 0) }));
+  }, [rows, data.trip.start_date, data.trip.end_date, today, person, data.members]);
+  // Línea de presupuesto diario: el del grupo, o el de la persona elegida si es por persona
+  const dailyLimit = viewCur !== base ? 0 : memberBudgets ? (person != null ? (memberBudgets.get(person)?.daily ?? 0) : 0) : person == null ? Number(data.trip.daily_budget) || 0 : 0;
 
   const phase = tripPhase(data.trip.start_date, data.trip.end_date, today);
   const daysSoFar = phase.phase === "ongoing" ? phase.dayNumber : phase.phase === "past" ? phase.totalDays : daily.filter((d) => d.total).length;
   const perDay = daysSoFar ? stats.total / daysSoFar : 0;
 
   /** Parte que le toca a una persona de un gasto (el total si es personal y lo pagó ella) */
-  const partOf = (e: Row, id: number) => (e.shared ? (sharesOf(e, data.members, e.value).get(id) ?? 0) : e.paid_by === id ? e.value : 0);
+  const partOf = (e: Row, id: number) => partOfExpense(e, data.members, id, e.value);
   const involves = (e: Row, id: number) => e.paid_by === id || partOf(e, id) > 0;
 
   const visible = useMemo(() => {
@@ -531,7 +663,7 @@ export function ExpensesView() {
                   <p className="font-display text-lg font-bold">{data.members.length > 1 ? money(stats.total / data.members.length, viewCur, true) : rows.length}</p>
                 </div>
               </div>
-              {viewCur === base ? <BudgetBar total={stats.total} todayTotal={stats.todayTotal} onEdit={canEdit ? () => setBudgetOpen(true) : undefined} /> : null}
+              {viewCur === base ? <BudgetBar total={stats.total} todayTotal={stats.todayTotal} perMember={perMember} onEdit={canEdit ? () => setBudgetOpen(true) : undefined} /> : null}
               {stats.byCat.length ? (
                 <>
                   {/* Barra apilada con 2 px de separación entre categorías */}
@@ -645,7 +777,7 @@ export function ExpensesView() {
           {data.members.length > 1 || daily.length > 1 ? (
             <div className="grid gap-4 lg:grid-cols-2">
               {data.members.length > 1 && stats.byCat.length ? <CategoryList byCat={stats.byCat} total={stats.total} cur={viewCur} filter={filter} onFilter={setFilter} /> : null}
-              {daily.length > 1 ? <DailyChart days={daily} cur={viewCur} today={today} limit={viewCur === base ? Number(data.trip.daily_budget) || 0 : 0} /> : null}
+              {daily.length > 1 ? <DailyChart days={daily} cur={viewCur} today={today} limit={dailyLimit} who={person != null ? (person === me.id ? "tu parte" : `parte de ${personName(person)}`) : undefined} /> : null}
             </div>
           ) : null}
 

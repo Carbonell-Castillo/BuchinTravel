@@ -28,6 +28,8 @@ export interface Trip {
   budget?: number | string | null;
   /** Presupuesto por día en la moneda principal */
   daily_budget?: number | string | null;
+  /** Presupuesto por persona (JSON {"7":{"total":500,"daily":50}}); null = presupuesto del grupo */
+  member_budgets?: string | null;
   created_at: string;
   updated_at: string;
 }

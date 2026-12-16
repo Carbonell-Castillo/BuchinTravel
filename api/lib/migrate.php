@@ -9,7 +9,7 @@
  */
 declare(strict_types=1);
 
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 
 function schema_version_file(): string
 {
@@ -47,6 +47,7 @@ function maybe_migrate(PDO $pdo): void
         migrate_v9($pdo);
         migrate_v10($pdo);
         migrate_v11($pdo);
+        migrate_v12($pdo);
     } catch (Throwable $e) {
         error_log('[BuchinTravel] Migración fallida: ' . $e->getMessage());
         return;
@@ -257,5 +258,13 @@ function migrate_v11(PDO $pdo): void
 {
     if (!column_exists($pdo, 'trips', 'daily_budget')) {
         $pdo->exec('ALTER TABLE trips ADD COLUMN daily_budget DECIMAL(12,2) NULL AFTER budget');
+    }
+}
+
+/** v12: presupuesto por persona (JSON con total y por día de cada integrante) */
+function migrate_v12(PDO $pdo): void
+{
+    if (!column_exists($pdo, 'trips', 'member_budgets')) {
+        $pdo->exec('ALTER TABLE trips ADD COLUMN member_budgets TEXT NULL AFTER daily_budget');
     }
 }

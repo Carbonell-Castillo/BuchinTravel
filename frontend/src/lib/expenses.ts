@@ -98,3 +98,30 @@ export function settle(rows: (Expense & { value: number })[], members: Member[])
   }
   return { net, owed, sharedTotal, transfers };
 }
+
+export interface MemberBudget {
+  total?: number;
+  daily?: number;
+}
+
+/** Presupuesto por persona del viaje; null = el presupuesto es del grupo */
+export function parseMemberBudgets(raw: string | null | undefined): Map<number, MemberBudget> | null {
+  if (!raw) return null;
+  try {
+    const j = JSON.parse(raw) as Record<string, { total?: number; daily?: number }>;
+    const out = new Map<number, MemberBudget>();
+    for (const [k, v] of Object.entries(j)) {
+      const total = Number(v?.total) || 0;
+      const daily = Number(v?.daily) || 0;
+      if (total || daily) out.set(Number(k), { ...(total ? { total } : {}), ...(daily ? { daily } : {}) });
+    }
+    return out.size ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Parte que le toca a una persona de un gasto (el total si es personal y lo pagó ella) */
+export function partOf(e: Pick<Expense, "split" | "shared" | "amount" | "paid_by">, members: Member[], id: number, value = e.amount): number {
+  return e.shared ? (sharesOf(e, members, value).get(id) ?? 0) : e.paid_by === id ? value : 0;
+}
