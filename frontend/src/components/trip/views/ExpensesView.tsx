@@ -163,11 +163,28 @@ function SettleDetailSheet({ open, onClose, rows, cur, focus, onEdit }: { open: 
   const ids = new Set(members.map((m) => m.id));
   const [who, setWho] = useState(focus);
   const [tab, setTab] = useState<"shared" | "personal">("shared");
+  const [order, setOrder] = useState<"new" | "old" | "high" | "low">("new");
   const name = (id: number | null) => (id === me.id ? "Tú" : id != null && ids.has(id) ? firstName(members.find((m) => m.id === id)?.name) : "Alguien que ya no está");
   const isMe = who === me.id;
   const sorted = [...rows].sort((a, b) => (a.spent_on ?? "").localeCompare(b.spent_on ?? "") || a.id - b.id);
   const shared = sorted.filter((e) => e.shared && e.paid_by != null && ids.has(e.paid_by) && sharesOf(e, members, e.value).size);
-  const personal = sorted.filter((e) => !e.shared);
+  // Personales: solo los de la persona elegida, en el orden que se pida
+  const personal = sorted
+    .filter((e) => !e.shared && e.paid_by === who)
+    .sort((a, b) =>
+      order === "high" ? b.value - a.value : order === "low" ? a.value - b.value : order === "old" ? 0 : (b.spent_on ?? "").localeCompare(a.spent_on ?? "") || b.id - a.id
+    );
+  const personalTotal = personal.reduce((s, e) => s + e.value, 0);
+  const byCurrency = Array.from(
+    personal.reduce((m, e) => m.set(e.currency, (m.get(e.currency) ?? 0) + e.amount), new Map<string, number>())
+  );
+  /** Monto original y conversión: "€23.50 · 1 EUR = 8.70 GTQ" */
+  const original = (e: Row) =>
+    e.currency !== cur ? (
+      <span className="block text-[11px] font-semibold text-ink-400">
+        {money(e.amount, e.currency)} · 1 {e.currency} = {(e.value / (e.amount || 1)).toLocaleString("es", { maximumFractionDigits: 4 })} {cur}
+      </span>
+    ) : null;
   const lines = shared.reduce<{ e: Row; parts: Map<number, number>; effect: number; run: number }[]>((acc, e) => {
     const parts = sharesOf(e, members, e.value);
     const effect = (e.paid_by === who ? e.value : 0) - (parts.get(who) ?? 0);
@@ -201,7 +218,7 @@ function SettleDetailSheet({ open, onClose, rows, cur, focus, onEdit }: { open: 
           {(
             [
               ["shared", `Compartidos (${shared.length})`],
-              ["personal", `Personales (${personal.length})`],
+              ["personal", `Personales de ${isMe ? "ti" : name(who)} (${personal.length})`],
             ] as const
           ).map(([k, label]) => (
             <button key={k} type="button" onClick={() => setTab(k)} className={cn("rounded-xl py-2 text-sm font-bold transition", tab === k ? "bg-white text-ink-900 shadow-soft" : "text-ink-500")}>
@@ -217,7 +234,10 @@ function SettleDetailSheet({ open, onClose, rows, cur, focus, onEdit }: { open: 
                 <button key={e.id} type="button" onClick={() => onEdit?.(e)} disabled={!onEdit} className="flex w-full flex-col gap-1 px-4 py-3 text-left transition hover:bg-sand-50 disabled:hover:bg-transparent">
                   <span className="flex items-baseline justify-between gap-2">
                     <span className="min-w-0 truncate text-sm font-semibold text-ink-800">{e.title}</span>
-                    <span className="shrink-0 font-display text-sm font-bold text-ink-900">{money(e.value, cur)}</span>
+                    <span className="shrink-0 text-right">
+                      <span className="block font-display text-sm font-bold text-ink-900">{e.currency !== cur ? "≈ " : ""}{money(e.value, cur)}</span>
+                      {original(e)}
+                    </span>
                   </span>
                   <span className="text-[11px] text-ink-400">
                     {e.spent_on ? `${fmtDate(e.spent_on, { day: "numeric", month: "short" })} · ` : ""}
@@ -241,23 +261,56 @@ function SettleDetailSheet({ open, onClose, rows, cur, focus, onEdit }: { open: 
           )
         ) : personal.length ? (
           <>
-            <p className="text-xs text-ink-500">Estos no entran en las cuentas. Si alguno lo pagó una persona por otra, o era de los dos, ábrelo y márcalo como compartido.</p>
-            <div className="card divide-y divide-ink-900/5 overflow-hidden">
-              {personal.map((e) => (
-                <button key={e.id} type="button" onClick={() => onEdit?.(e)} disabled={!onEdit} className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition hover:bg-sand-50 disabled:hover:bg-transparent">
-                  <span className="min-w-0">
-                    <span className="block truncate text-sm font-semibold text-ink-800">{e.title}</span>
-                    <span className="text-[11px] text-ink-400">
-                      {e.spent_on ? `${fmtDate(e.spent_on, { day: "numeric", month: "short" })} · ` : ""}personal de {name(e.paid_by)}
-                    </span>
-                  </span>
-                  <span className="shrink-0 font-display text-sm font-bold text-ink-900">{money(e.value, cur)}</span>
+            <div className="rounded-2xl bg-sand-100 p-4">
+              <p className="text-xs font-semibold text-ink-500">Gastos personales de {isMe ? "ti" : name(who)}</p>
+              <p className="font-display text-2xl font-bold text-ink-900">
+                {byCurrency.some(([c]) => c !== cur) ? "≈ " : ""}
+                {money(personalTotal, cur)}
+              </p>
+              <p className="mt-0.5 text-xs text-ink-500">
+                {personal.length} {personal.length === 1 ? "gasto" : "gastos"}
+                {byCurrency.length > 1 || byCurrency[0]?.[0] !== cur ? ` · pagado en ${byCurrency.map(([c, v]) => money(v, c)).join(" + ")}` : ""}
+              </p>
+              <p className="mt-2 text-[11px] text-ink-400">No entran en las cuentas. Si alguno era de los dos o lo pagó una persona por otra, ábrelo y márcalo como compartido.</p>
+            </div>
+            <div className="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1">
+              {(
+                [
+                  ["new", "Más recientes"],
+                  ["old", "Más antiguos"],
+                  ["high", "Mayor monto"],
+                  ["low", "Menor monto"],
+                ] as const
+              ).map(([k, label]) => (
+                <button key={k} type="button" onClick={() => setOrder(k)} className={cn("shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold transition", order === k ? "bg-ink-900 text-white" : "bg-sand-100 text-ink-500")}>
+                  {label}
                 </button>
               ))}
             </div>
+            <div className="card divide-y divide-ink-900/5 overflow-hidden">
+              {personal.map((e) => {
+                const c = EXPENSE_CATEGORIES[e.category] ?? EXPENSE_CATEGORIES.other;
+                return (
+                  <button key={e.id} type="button" onClick={() => onEdit?.(e)} disabled={!onEdit} className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-sand-50 disabled:hover:bg-transparent">
+                    <IconTile icon={c.icon} color={c.color} size="sm" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-semibold text-ink-800">{e.title}</span>
+                      <span className="text-[11px] text-ink-400">
+                        {e.spent_on ? `${fmtDate(e.spent_on, { day: "numeric", month: "short" })} · ` : ""}
+                        {c.label}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-right">
+                      <span className="block font-display text-sm font-bold text-ink-900">{e.currency !== cur ? "≈ " : ""}{money(e.value, cur)}</span>
+                      {original(e)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </>
         ) : (
-          <p className="rounded-2xl bg-sand-100 px-4 py-6 text-center text-sm text-ink-400">No hay gastos personales.</p>
+          <p className="rounded-2xl bg-sand-100 px-4 py-6 text-center text-sm text-ink-400">{isMe ? "No tienes" : `${name(who)} no tiene`} gastos personales.</p>
         )}
       </div>
     </Sheet>
