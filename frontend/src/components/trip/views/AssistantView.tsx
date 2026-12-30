@@ -581,6 +581,8 @@ export function AssistantView({ day, embedded, onClose }: { day?: string; embedd
         spent_on: p.day ?? todayISO(),
         paid_by: me.id,
         shared: data.members.length > 1,
+        // Entre quienes están hoy en el viaje (si alguien se une después, no le toca este gasto)
+        split: data.members.length > 1 ? JSON.stringify({ mode: "equal", members: data.members.map((m) => m.id) }) : null,
         notes: p.notes,
       });
     }

@@ -1187,9 +1187,8 @@ export function ExpenseForm({ open, onClose, item, onSaved }: FormProps<Expense>
           ? null
           : splitMode === "amounts"
             ? JSON.stringify({ mode: "amounts", amounts: Object.fromEntries(splitMembers.map((id) => [id, Number(splitAmounts[id]) || 0])) })
-            : splitMembers.length === allIds.length
-              ? null
-              : JSON.stringify({ mode: "equal", members: splitMembers }),
+            : // Siempre con la lista de personas: si alguien se une después, no le toca de gastos viejos
+              JSON.stringify({ mode: "equal", members: splitMembers }),
       })}
     >
       {(err) => (

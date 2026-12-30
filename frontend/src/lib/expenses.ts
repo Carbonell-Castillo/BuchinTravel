@@ -71,12 +71,21 @@ export interface Transfer {
 export function settle(rows: (Expense & { value: number })[], members: Member[]) {
   const net = new Map<number, number>(members.map((m) => [m.id, 0]));
   const owed = new Map<number, number>(members.map((m) => [m.id, 0]));
+  /** Lo que cada quien pagó de gastos compartidos (los personales no cuentan) */
+  const paid = new Map<number, number>(members.map((m) => [m.id, 0]));
   let sharedTotal = 0;
+  /** Compartidos que pagó alguien que ya no está en el viaje: no se pueden saldar */
+  let orphan = 0;
   for (const e of rows) {
     const shares = sharesOf(e, members, e.value);
     if (!shares.size) continue;
+    if (e.paid_by == null || !net.has(e.paid_by)) {
+      orphan++;
+      continue;
+    }
     sharedTotal += e.value;
-    if (e.paid_by != null && net.has(e.paid_by)) net.set(e.paid_by, (net.get(e.paid_by) ?? 0) + e.value);
+    net.set(e.paid_by, (net.get(e.paid_by) ?? 0) + e.value);
+    paid.set(e.paid_by, (paid.get(e.paid_by) ?? 0) + e.value);
     for (const [id, v] of shares) {
       net.set(id, (net.get(id) ?? 0) - v);
       owed.set(id, (owed.get(id) ?? 0) + v);
@@ -96,7 +105,7 @@ export function settle(rows: (Expense & { value: number })[], members: Member[])
     if (debt[i].v <= 0.005) i++;
     if (cred[j].v <= 0.005) j++;
   }
-  return { net, owed, sharedTotal, transfers };
+  return { net, owed, paid, sharedTotal, transfers, orphan };
 }
 
 export interface MemberBudget {

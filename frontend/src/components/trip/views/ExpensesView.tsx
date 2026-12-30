@@ -507,7 +507,7 @@ export function ExpensesView() {
       .filter((x) => x.total > 0)
       .sort((a, b) => b.total - a.total);
     // Balance de gastos compartidos: cada gasto se divide según su reparto (iguales, entre algunos o por montos)
-    const bal = data.members.length > 1 ? settle(rows, data.members) : { net: new Map(), owed: new Map<number, number>(), sharedTotal: 0, transfers: [] };
+    const bal = data.members.length > 1 ? settle(rows, data.members) : { net: new Map<number, number>(), owed: new Map<number, number>(), paid: new Map<number, number>(), sharedTotal: 0, transfers: [], orphan: 0 };
     const sharedTotal = bal.sharedTotal;
     const share = 0;
     const who = (id: number) => data.members.find((m) => m.id === id)!;
@@ -516,9 +516,16 @@ export function ExpensesView() {
     const creditor = t0 ? { m: who(t0.to), net: t0.amount } : undefined;
     const transfers = bal.transfers;
     const owed = bal.owed;
-    const perPerson = data.members.map((m) => ({ m, total: rows.filter((e) => e.paid_by === m.id).reduce((s, e) => s + e.value, 0) }));
+    // Cuentas claras: solo gastos compartidos. Lo personal se muestra aparte y no entra en el saldo.
+    const perPerson = data.members.map((m) => ({
+      m,
+      paid: bal.paid.get(m.id) ?? 0,
+      owes: bal.owed.get(m.id) ?? 0,
+      net: bal.net.get(m.id) ?? 0,
+      personal: rows.filter((e) => !e.shared && e.paid_by === m.id).reduce((s, e) => s + e.value, 0),
+    }));
     const todayTotal = rows.filter((e) => e.spent_on === today).reduce((s, e) => s + e.value, 0);
-    return { total, byCat, debtor, creditor, perPerson, share, sharedTotal, todayTotal, transfers, owed };
+    return { total, byCat, debtor, creditor, perPerson, share, sharedTotal, todayTotal, transfers, owed, orphan: bal.orphan };
   }, [rows, data.members, today]);
 
   // Parte de cada persona (total y hoy) para el presupuesto por persona
@@ -659,8 +666,8 @@ export function ExpensesView() {
                   <p className="font-display text-lg font-bold">{perDay ? money(perDay, viewCur, true) : "—"}</p>
                 </div>
                 <div className="rounded-2xl bg-white/10 px-3 py-2">
-                  <p className="text-[11px] font-semibold text-white/60">{data.members.length > 1 ? "Por persona" : "Gastos"}</p>
-                  <p className="font-display text-lg font-bold">{data.members.length > 1 ? money(stats.total / data.members.length, viewCur, true) : rows.length}</p>
+                  <p className="text-[11px] font-semibold text-white/60">{data.members.length > 1 ? "Tu parte" : "Gastos"}</p>
+                  <p className="font-display text-lg font-bold">{data.members.length > 1 ? money(perMember.find((x) => x.id === me.id)?.total ?? 0, viewCur, true) : rows.length}</p>
                 </div>
               </div>
               {viewCur === base ? <BudgetBar total={stats.total} todayTotal={stats.todayTotal} perMember={perMember} onEdit={canEdit ? () => setBudgetOpen(true) : undefined} /> : null}
@@ -719,31 +726,48 @@ export function ExpensesView() {
                   <p className="my-auto py-6 text-center text-sm font-semibold text-emerald-600">¡Están a mano!</p>
                 )}
                 <div className="mt-auto flex flex-col gap-2 border-t border-ink-900/5 pt-3">
-                  {stats.perPerson.map((p) => (
-                    <button
-                      key={p.m.id}
-                      type="button"
-                      onClick={() => setPerson((x) => (x === p.m.id ? null : p.m.id))}
-                      className={cn("-mx-1.5 flex items-center gap-2 rounded-xl px-1.5 py-1 text-left text-sm transition hover:bg-sand-50", person === p.m.id ? "bg-sand-100" : "")}
-                      aria-label={`Ver gastos de ${firstName(p.m.name)}`}
-                    >
-                      <Avatar name={p.m.name} color={p.m.color} size="xs" />
-                      <span className="min-w-0 flex-1">
-                        <span className="flex justify-between gap-2">
-                          <span className="truncate font-semibold text-ink-700">{p.m.id === me.id ? "Tú pagaste" : `${firstName(p.m.name)} pagó`}</span>
-                          <span className="shrink-0 font-bold text-ink-900">{money(p.total, viewCur)}</span>
+                  <p className="text-[11px] font-semibold text-ink-400">Solo gastos compartidos · lo personal no entra en las cuentas</p>
+                  {stats.perPerson.map((p) => {
+                    const mine = p.m.id === me.id;
+                    const even = Math.abs(p.net) < 0.005;
+                    return (
+                      <button
+                        key={p.m.id}
+                        type="button"
+                        onClick={() => setPerson((x) => (x === p.m.id ? null : p.m.id))}
+                        className={cn("-mx-1.5 flex items-center gap-2 rounded-xl px-1.5 py-1 text-left text-sm transition hover:bg-sand-50", person === p.m.id ? "bg-sand-100" : "")}
+                        aria-label={`Ver gastos de ${firstName(p.m.name)}`}
+                      >
+                        <Avatar name={p.m.name} color={p.m.color} size="xs" />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex justify-between gap-2">
+                            <span className="truncate font-semibold text-ink-700">{mine ? "Tú" : firstName(p.m.name)}</span>
+                            <span className={cn("shrink-0 text-xs font-bold", even ? "text-ink-400" : p.net > 0 ? "text-emerald-600" : "text-rose-500")}>
+                              {even ? "a mano" : p.net > 0 ? `${mine ? "te deben" : "le deben"} ${money(p.net, viewCur)}` : `${mine ? "debes" : "debe"} ${money(-p.net, viewCur)}`}
+                            </span>
+                          </span>
+                          <span className="mt-0.5 block truncate text-[11px] text-ink-400">
+                            {mine ? "Pagaste" : "Pagó"} {money(p.paid, viewCur)} · {mine ? "te toca" : "le toca"} {money(p.owes, viewCur)}
+                            {p.personal ? ` · personal ${money(p.personal, viewCur)}` : ""}
+                          </span>
                         </span>
-                        <span className="mt-1 block h-1 overflow-hidden rounded-full bg-ink-900/5">
-                          <span className="block h-full rounded-full" style={{ width: `${stats.total ? (p.total / stats.total) * 100 : 0}%`, background: p.m.color }} />
-                        </span>
-                      </span>
-                    </button>
-                  ))}
+                      </button>
+                    );
+                  })}
                   {stats.sharedTotal ? (
                     <p className="flex items-center gap-1.5 pt-1 text-xs text-ink-400">
-                      <Users className="h-3.5 w-3.5 shrink-0" /> Compartido: {money(stats.sharedTotal, viewCur)} ·{" "}
-                      {data.members.map((m) => `${m.id === me.id ? "a ti" : `a ${firstName(m.name)}`} ${money(stats.owed.get(m.id) ?? 0, viewCur)}`).join(" · ")}
+                      <Users className="h-3.5 w-3.5 shrink-0" /> Total compartido: {money(stats.sharedTotal, viewCur)}
                     </p>
+                  ) : null}
+                  {stats.orphan ? (
+                    <p className="text-xs text-amber-600">
+                      {stats.orphan} {stats.orphan === 1 ? "gasto compartido lo pagó" : "gastos compartidos los pagó"} alguien que ya no está en el viaje: no {stats.orphan === 1 ? "entra" : "entran"} en las cuentas.
+                    </p>
+                  ) : null}
+                  {cur !== ALL && multi ? (
+                    <p className="text-xs text-amber-600">Solo cuenta los gastos en {cur}. Elige &quot;Todo en {base}&quot; para saldar todo junto.</p>
+                  ) : missing ? (
+                    <p className="text-xs text-amber-600">{missing} gasto(s) sin tipo de cambio no entran en las cuentas.</p>
                   ) : null}
                 </div>
               </motion.div>
