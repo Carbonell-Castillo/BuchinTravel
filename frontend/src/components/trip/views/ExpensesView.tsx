@@ -7,7 +7,7 @@ import { addDays, diffDays, eachDay, fmtDate, fmtDayLong, fmtWeekday, todayISO, 
 import { EXPENSE_CATEGORIES } from "@/lib/theme";
 import { cn, firstName, money } from "@/lib/format";
 import { convert, useRates } from "@/lib/rates";
-import { parseMemberBudgets, partOf as partOfExpense, settle, splitLabel } from "@/lib/expenses";
+import { parseMemberBudgets, partOf as partOfExpense, settle, sharesOf, splitLabel } from "@/lib/expenses";
 import type { Expense, ExpenseCategory } from "@/lib/types";
 import { Avatar, EmptyState, IconTile, SectionHeader } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/Button";
@@ -144,6 +144,166 @@ function CategoryList({ byCat, total, cur, filter, onFilter }: { byCat: { c: Exp
                   <span className="w-16 shrink-0 text-right text-[11px] font-semibold text-ink-400">
                     {Math.round(pct * 100)}% · {x.n}
                   </span>
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------ Detalle de cuentas ------------------------------ */
+
+/** Cada gasto compartido: quién pagó, cuánto le toca a cada uno y cómo mueve tu saldo. Suma exacta al saldo de la tarjeta. */
+function SettleDetailSheet({ open, onClose, rows, cur, focus, onEdit }: { open: boolean; onClose: () => void; rows: Row[]; cur: string; focus: number; onEdit?: (e: Expense) => void }) {
+  const { data, me } = useTrip();
+  const members = data.members;
+  const ids = new Set(members.map((m) => m.id));
+  const [who, setWho] = useState(focus);
+  const [tab, setTab] = useState<"shared" | "personal">("shared");
+  const name = (id: number | null) => (id === me.id ? "Tú" : id != null && ids.has(id) ? firstName(members.find((m) => m.id === id)?.name) : "Alguien que ya no está");
+  const isMe = who === me.id;
+  const sorted = [...rows].sort((a, b) => (a.spent_on ?? "").localeCompare(b.spent_on ?? "") || a.id - b.id);
+  const shared = sorted.filter((e) => e.shared && e.paid_by != null && ids.has(e.paid_by) && sharesOf(e, members, e.value).size);
+  const personal = sorted.filter((e) => !e.shared);
+  const lines = shared.reduce<{ e: Row; parts: Map<number, number>; effect: number; run: number }[]>((acc, e) => {
+    const parts = sharesOf(e, members, e.value);
+    const effect = (e.paid_by === who ? e.value : 0) - (parts.get(who) ?? 0);
+    acc.push({ e, parts, effect, run: (acc.at(-1)?.run ?? 0) + effect });
+    return acc;
+  }, []);
+  const net = lines.at(-1)?.run ?? 0;
+  const sign = (v: number) => (Math.abs(v) < 0.005 ? "±" : v > 0 ? "+" : "−");
+  return (
+    <Sheet open={open} onClose={onClose} title="Detalle de las cuentas" subtitle={`Montos en ${cur}. Toca un gasto para corregirlo.`} size="lg">
+      <div className="flex flex-col gap-4">
+        <div className="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1">
+          {members.map((m) => (
+            <button key={m.id} type="button" onClick={() => setWho(m.id)} className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-full py-1 pl-1 pr-3.5 text-sm font-bold transition", who === m.id ? "bg-ink-900 text-white" : "bg-sand-100 text-ink-500")}>
+              <Avatar name={m.name} color={m.color} size="xs" /> {m.id === me.id ? "Tú" : firstName(m.name)}
+            </button>
+          ))}
+        </div>
+
+        <div className={cn("rounded-2xl p-4", Math.abs(net) < 0.005 ? "bg-sand-100" : net > 0 ? "bg-emerald-50" : "bg-rose-50")}>
+          <p className="text-xs font-semibold text-ink-500">Saldo de {isMe ? "ti" : name(who)}</p>
+          <p className={cn("font-display text-2xl font-bold", Math.abs(net) < 0.005 ? "text-ink-700" : net > 0 ? "text-emerald-700" : "text-rose-600")}>
+            {Math.abs(net) < 0.005 ? "A mano" : net > 0 ? `${isMe ? "Te deben" : "Le deben"} ${money(net, cur)}` : `${isMe ? "Debes" : "Debe"} ${money(-net, cur)}`}
+          </p>
+          <p className="mt-1 text-xs text-ink-500">
+            Cada gasto compartido suma lo que {isMe ? "pagaste" : "pagó"} y resta lo que {isMe ? "te toca" : "le toca"}. La última columna es el saldo acumulado.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1 rounded-2xl bg-sand-100 p-1">
+          {(
+            [
+              ["shared", `Compartidos (${shared.length})`],
+              ["personal", `Personales (${personal.length})`],
+            ] as const
+          ).map(([k, label]) => (
+            <button key={k} type="button" onClick={() => setTab(k)} className={cn("rounded-xl py-2 text-sm font-bold transition", tab === k ? "bg-white text-ink-900 shadow-soft" : "text-ink-500")}>
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {tab === "shared" ? (
+          lines.length ? (
+            <div className="card divide-y divide-ink-900/5 overflow-hidden">
+              {lines.map(({ e, parts, effect, run: acc }) => (
+                <button key={e.id} type="button" onClick={() => onEdit?.(e)} disabled={!onEdit} className="flex w-full flex-col gap-1 px-4 py-3 text-left transition hover:bg-sand-50 disabled:hover:bg-transparent">
+                  <span className="flex items-baseline justify-between gap-2">
+                    <span className="min-w-0 truncate text-sm font-semibold text-ink-800">{e.title}</span>
+                    <span className="shrink-0 font-display text-sm font-bold text-ink-900">{money(e.value, cur)}</span>
+                  </span>
+                  <span className="text-[11px] text-ink-400">
+                    {e.spent_on ? `${fmtDate(e.spent_on, { day: "numeric", month: "short" })} · ` : ""}
+                    {e.paid_by === me.id ? "pagaste tú" : `pagó ${name(e.paid_by)}`} ·{" "}
+                    {members
+                      .filter((m) => (parts.get(m.id) ?? 0) > 0.005)
+                      .map((m) => `${m.id === me.id ? "a ti" : `a ${firstName(m.name)}`} ${money(parts.get(m.id)!, cur, true)}`)
+                      .join(" · ")}
+                  </span>
+                  <span className="flex items-center justify-between gap-2 text-xs">
+                    <span className={cn("font-bold", Math.abs(effect) < 0.005 ? "text-ink-400" : effect > 0 ? "text-emerald-600" : "text-rose-500")}>
+                      {sign(effect)} {money(Math.abs(effect), cur, true)}
+                    </span>
+                    <span className={cn("font-semibold", acc >= 0 ? "text-ink-500" : "text-rose-400")}>saldo {acc < -0.005 ? "−" : ""}{money(Math.abs(acc), cur, true)}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="rounded-2xl bg-sand-100 px-4 py-6 text-center text-sm text-ink-400">No hay gastos compartidos.</p>
+          )
+        ) : personal.length ? (
+          <>
+            <p className="text-xs text-ink-500">Estos no entran en las cuentas. Si alguno lo pagó una persona por otra, o era de los dos, ábrelo y márcalo como compartido.</p>
+            <div className="card divide-y divide-ink-900/5 overflow-hidden">
+              {personal.map((e) => (
+                <button key={e.id} type="button" onClick={() => onEdit?.(e)} disabled={!onEdit} className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition hover:bg-sand-50 disabled:hover:bg-transparent">
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold text-ink-800">{e.title}</span>
+                    <span className="text-[11px] text-ink-400">
+                      {e.spent_on ? `${fmtDate(e.spent_on, { day: "numeric", month: "short" })} · ` : ""}personal de {name(e.paid_by)}
+                    </span>
+                  </span>
+                  <span className="shrink-0 font-display text-sm font-bold text-ink-900">{money(e.value, cur)}</span>
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <p className="rounded-2xl bg-sand-100 px-4 py-6 text-center text-sm text-ink-400">No hay gastos personales.</p>
+        )}
+      </div>
+    </Sheet>
+  );
+}
+
+/* ------------------------------ Cuánto gastó cada uno ------------------------------ */
+
+type Spender = { m: { id: number; name: string; color: string }; personal: number; sharedPart: number; paid: number };
+
+function SpendByPerson({ list, cur, person, onPick }: { list: Spender[]; cur: string; person: number | null; onPick: (id: number) => void }) {
+  const { me } = useTrip();
+  const max = Math.max(...list.map((x) => x.personal + x.sharedPart), 1);
+  return (
+    <div className="card flex flex-col p-5">
+      <p className="flex items-center gap-1.5 text-sm font-bold text-ink-500">
+        <Wallet className="h-4 w-4" /> ¿Cuánto gastó cada uno?
+      </p>
+      <p className="mt-0.5 text-xs text-ink-400">Lo personal más su parte de lo compartido, sin importar quién pagó.</p>
+      <div className="mt-4 flex flex-col gap-4">
+        {list.map((x) => {
+          const mine = x.m.id === me.id;
+          const total = x.personal + x.sharedPart;
+          return (
+            <button key={x.m.id} type="button" onClick={() => onPick(x.m.id)} className={cn("-m-2 flex flex-col gap-2 rounded-2xl p-2 text-left transition hover:bg-sand-50", person === x.m.id ? "bg-sand-100" : "")}>
+              <span className="flex items-center gap-2.5">
+                <Avatar name={x.m.name} color={x.m.color} size="sm" />
+                <span className="min-w-0 flex-1 truncate text-sm font-bold text-ink-800">{mine ? "Tú gastaste" : `${firstName(x.m.name)} gastó`}</span>
+                <span className="shrink-0 font-display text-xl font-bold text-ink-900">{money(total, cur)}</span>
+              </span>
+              <span className="flex h-2.5 gap-[2px] overflow-hidden rounded-full bg-ink-900/5" style={{ width: `${Math.max(8, (total / max) * 100)}%` }}>
+                {x.sharedPart ? <motion.span initial={{ width: 0 }} animate={{ width: `${(x.sharedPart / total) * 100}%` }} transition={{ duration: 0.6 }} className="h-full" style={{ background: x.m.color }} /> : null}
+                {x.personal ? <motion.span initial={{ width: 0 }} animate={{ width: `${(x.personal / total) * 100}%` }} transition={{ duration: 0.6 }} className="h-full opacity-45" style={{ background: x.m.color }} /> : null}
+              </span>
+              <span className="grid grid-cols-3 gap-2 text-[11px]">
+                <span>
+                  <span className="block font-semibold text-ink-400">Compartido</span>
+                  <span className="font-bold text-ink-800">{money(x.sharedPart, cur, true)}</span>
+                </span>
+                <span>
+                  <span className="block font-semibold text-ink-400">Personal</span>
+                  <span className="font-bold text-ink-800">{money(x.personal, cur, true)}</span>
+                </span>
+                <span>
+                  <span className="block font-semibold text-ink-400">{mine ? "Pagaste" : "Pagó"} en total</span>
+                  <span className="font-bold text-ink-800">{money(x.paid, cur, true)}</span>
                 </span>
               </span>
             </button>
@@ -465,6 +625,7 @@ function BudgetSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
 export function ExpensesView() {
   const { data, canEdit, me, param } = useTrip();
   const [budgetOpen, setBudgetOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
   const ed = useEditor<Expense>();
   const today = todayISO();
   // Atajo "Registrar gasto" del ícono de la app (?new=1)
@@ -755,9 +916,14 @@ export function ExpensesView() {
                     );
                   })}
                   {stats.sharedTotal ? (
-                    <p className="flex items-center gap-1.5 pt-1 text-xs text-ink-400">
-                      <Users className="h-3.5 w-3.5 shrink-0" /> Total compartido: {money(stats.sharedTotal, viewCur)}
-                    </p>
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <p className="flex items-center gap-1.5 text-xs text-ink-400">
+                        <Users className="h-3.5 w-3.5 shrink-0" /> Total compartido: {money(stats.sharedTotal, viewCur)}
+                      </p>
+                      <button type="button" onClick={() => setDetailOpen(true)} className="shrink-0 text-xs font-bold text-brand-600 hover:underline">
+                        Ver detalle
+                      </button>
+                    </div>
                   ) : null}
                   {stats.orphan ? (
                     <p className="text-xs text-amber-600">
@@ -775,6 +941,21 @@ export function ExpensesView() {
               <CategoryList byCat={stats.byCat} total={stats.total} cur={viewCur} filter={filter} onFilter={setFilter} />
             ) : null}
           </div>
+
+          {/* Cuánto gastó cada uno: personal + su parte de lo compartido */}
+          {data.members.length > 1 ? (
+            <SpendByPerson
+              list={[...data.members]
+                .sort((a, b) => (a.id === me.id ? -1 : b.id === me.id ? 1 : 0))
+                .map((m) => {
+                  const p = stats.perPerson.find((x) => x.m.id === m.id);
+                  return { m, personal: p?.personal ?? 0, sharedPart: p?.owes ?? 0, paid: rows.filter((e) => e.paid_by === m.id).reduce((s, e) => s + e.value, 0) };
+                })}
+              cur={viewCur}
+              person={person}
+              onPick={(id) => setPerson((x) => (x === id ? null : id))}
+            />
+          ) : null}
 
           {/* Registro rápido por categoría */}
           {canEdit ? (
@@ -924,6 +1105,23 @@ export function ExpensesView() {
       ) : null}
 
       {budgetOpen ? <BudgetSheet open onClose={() => setBudgetOpen(false)} /> : null}
+      {detailOpen ? (
+        <SettleDetailSheet
+          open
+          onClose={() => setDetailOpen(false)}
+          rows={rows}
+          cur={viewCur}
+          focus={me.id}
+          onEdit={
+            canEdit
+              ? (e) => {
+                  setDetailOpen(false);
+                  ed.openEdit(e);
+                }
+              : undefined
+          }
+        />
+      ) : null}
       <ExpenseForm key={ed.key} open={ed.open} onClose={ed.close} item={ed.item} />
     </div>
   );
